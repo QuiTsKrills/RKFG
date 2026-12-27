@@ -1,0 +1,19 @@
+RKFG 0.2.0 • Third-party notices
+MihawkGen framegen, network and derived components • GPL-3.0-or-later, see LICENSE.md and individual headers.
+AMD FidelityFX SDK v1.1.4 (modified Vulkan backend, FSR 3.1.4) • see amd/LICENSE.txt.
+AMD, FSR and FidelityFX are trademarks of Advanced Micro Devices, Inc.
+  external/vulkan,
+  external/vk_video     Vulkan and Vulkan Video headers, Apache-2.0 OR MIT, Copyright 2015-2026 The Khronos Group Inc.
+                        (SPDX line in each file; external/Apache-2.0.txt)
+  external/volk  volk, MIT, Copyright (c) 2018-2026 Arseny Kapoulkine (external/volk/LICENSE.md)
+
+Public interpolation models. None of their code or weights is in this repository or in the shipped network. The upstream
+trainer in train/ can use the outputs of some of them as distillation targets, and the benchmark scripts measure them:
+
+  RIFE (MIT), IFRNet (MIT), EMA-VFI (Apache-2.0), FILM (Apache-2.0), VFIMamba (Apache-2.0):
+      used as teachers, each under its own licence; credit goes to their authors.
+  GIMM-VFI, BiM-VFI, AMT: non-commercial licences; measurement references only, never used for training.
+Trademarks: "PlayStation" and "PS5" belong to Sony Interactive Entertainment Inc.; Vulkan to the Khronos Group Inc.
+This project is not affiliated with or endorsed by either.
+
+Display telemetry compatibility: X1NONs/PrefBar, Copyright (C) 2026 X1NONs, GPL-3.0. https://github.com/X1NONs/PrefBar/tree/v0.4.2 — src/ps5/telemetry/prefbar_telemetry.c and web/backend/web_server.cpp (DCE query interface, status keys and config API). RKFG implements its own controller, sampling and web integration. PrefBar runs separately.
