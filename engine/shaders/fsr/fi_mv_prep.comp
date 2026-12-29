@@ -1,0 +1,148 @@
+#version 450
+// SPDX-License-Identifier: MIT. FSR 3.1 frame interpolation; credits: THIRD_PARTY_NOTICES.txt.
+// Copyright (C) Advanced Micro Devices, Inc., for what comes from the FidelityFX SDK.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+const uint MW = 1280u, MH = 720u, MN = MW * MH;
+const float NEAR = 0.05;
+const float MAX_EZ = 17.0;
+const uint STALE = 0x80000000u;
+const uint CUT   = 0x40000000u;
+#include "fsr3_block.glsl"
+#include "fsr3_mvc.glsl"
+#ifdef FROM_SNAP
+const uint SRW = 2560u, SRN = 2560u * 1440u;
+layout(std430, set = 0, binding = 1) readonly buffer Snap { uvec2 px[]; } snap;
+uvec2 snap_at(ivec2 q) { return snap.px[(((tags.tag[FRAME_TAG] - 1u) + 1u) % 3u) * SRN + uint(q.y) * SRW + uint(q.x)]; }
+#define READ_DEPTH(q) uintBitsToFloat(snap_at(q).y)
+#define READ_MOTION(q) unpackHalf2x16(snap_at(q).x)
+#else
+layout(set = 0, binding = 1) uniform sampler2D motion_tex;
+layout(set = 0, binding = 2) uniform sampler2D depth_tex;
+#define READ_DEPTH(q) texelFetch(depth_tex, ivec2((vec2(q) + 0.5) / vec2(pc.rw, pc.rh) * vec2(textureSize(depth_tex, 0))), 0).x
+#define READ_MOTION(q) texelFetch(motion_tex, q, 0).xy
+#endif
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D dmOut;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D lvl1a;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D lvl1b;
+layout(std430, set = 0, binding = 6) writeonly buffer Keys { uint k[]; } keys;
+layout(std430, set = 0, binding = 7) buffer Tags { uint tag[256]; } tags;
+const vec2 NO_MOTION = vec2(-10000.0);
+shared uint s_bad, s_long;
+bool bad_float(float x) { return (floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u; }
+float depth_to_nearness(float d)
+{
+    float z = d > 1e-6 ? min(NEAR / d, 1e5) : 1e5;
+    return MAX_EZ - log2(1.0 + z);
+}
+void prep(uvec2 o);
+void clear_cell(uvec2 o);
+#ifdef CLEAR_ONLY
+void main()
+{
+    uvec2 o = gl_GlobalInvocationID.xy;
+    if (o.x < MW && o.y < MH && (pc.flags & 512u) != 0u)
+        clear_cell(o);
+}
+#else
+void main()
+{
+    uvec2 o = gl_GlobalInvocationID.xy;
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        s_bad = 0u;
+        s_long = 0u;
+    }
+    barrier();
+    if (o.x < MW && o.y < MH)
+        prep(o);
+    barrier();
+    if (gl_LocalInvocationIndex == 0u && s_bad != 0u)
+        atomicAdd(tags.tag[10], s_bad);
+    if (gl_LocalInvocationIndex == 0u && s_long != 0u)
+        atomicAdd(tags.tag[11], s_long);
+}
+void prep(uvec2 o)
+{
+    const float k = float(pc.rw) / float(MW);
+    const ivec2 hi = ivec2(pc.rw, pc.rh) - 1;
+    float bestNear = -1.0;
+    float worstNear = 1e9;
+    vec2 bestMv = vec2(0.0);
+    bool cellBad = false;
+    for (int dy = 0; dy < 2; ++dy)
+    {
+        for (int dx = 0; dx < 2; ++dx)
+        {
+            ivec2 q = min(ivec2((vec2(o) + vec2(dx, dy) * 0.5 + 0.25) * k), hi);
+            float d = READ_DEPTH(q);
+            if (bad_float(d) || d < 0.0 || d > 1.0)
+            {
+                cellBad = true;
+                d = 0.0;
+            }
+            float n = depth_to_nearness(d);
+            vec2 mv = READ_MOTION(q);
+            if (bad_float(mv.x) || bad_float(mv.y))
+            {
+                mv = vec2(0.0);
+                atomicAdd(s_bad, 1u);
+            }
+            else
+            {
+                float m2 = dot(mv, mv);
+                if (m2 > float(pc.rw) * float(pc.rw))
+                    atomicAdd(s_long, 1u);
+                if (mv.x == -10000.0 && mv.y == -10000.0)
+                    mv = vec2(0.0);
+                else if (m2 > 16000000.0)
+                {
+                    cellBad = true;
+                    mv = vec2(0.0);
+                }
+            }
+            if (n > bestNear)
+            {
+                bestNear = n;
+                bestMv = mv;
+            }
+            worstNear = min(worstNear, n);
+        }
+    }
+    vec2 mv4k = bestMv * vec2(3840.0 / float(pc.rw), 2160.0 / float(pc.rh));
+    if (bad_float(mv4k.x) || bad_float(mv4k.y))
+    {
+        cellBad = true;
+        mv4k = vec2(0.0);
+    }
+    imageStore(dmOut, ivec2(o), vec4(mv4k, bestNear, worstNear));
+    uint nextSeq = (tags.tag[FRAME_TAG] - 1u) + 1u;
+    uint nextSlot = nextSeq % 3u;
+    if (cellBad && ((o.x & 3u) == 0u) && ((o.y & 3u) == 0u))
+    {
+        if (tags.tag[mvc_tag(nextSeq)] < 1024u)
+            atomicAdd(tags.tag[mvc_tag(nextSeq)], 1u);
+    }
+    if ((pc.flags & 512u) != 0u)
+        clear_cell(o);
+    if (o.x == 0u && o.y == 0u)
+    {
+        uint mark = 0u;
+        if ((pc.flags & 8u) != 0u)
+            mark = ((pc.flags & 1024u) != 0u) ? CUT : STALE;
+        tags.tag[12u + nextSlot] = nextSeq | mark;
+        tags.tag[mvc_tag(nextSeq + 1u)] = 0u;
+    }
+}
+#endif
+void clear_cell(uvec2 o)
+{
+    uint idx = o.y * MW + o.x;
+    keys.k[idx] = 0u;
+    imageStore(lvl1a, ivec2(o), vec4(0.0));
+    if (pc.dir > 1u)
+    {
+        keys.k[MN + idx] = 0u;
+        imageStore(lvl1b, ivec2(o), vec4(0.0));
+    }
+}

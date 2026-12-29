@@ -1,0 +1,15 @@
+/out/
+/PS5-output/
+/rkfg-state/
+__pycache__/
+*.o
+*.obj
+*.plist
+/gpu/build/
+/gpu/dist/
+/gpu/.deps/
+
+# Parts of Lossless Scaling: never publish
+Lossless.dll
+lsfg4*.bin
+*.dxbc

@@ -784,7 +784,6 @@ void VulkanExampleBase::renderLoop()
 
 void VulkanExampleBase::updateOverlay()
 {
-    monitorPrepared=false;
 	if (!settings.overlay)
 		return;
 
@@ -811,14 +810,14 @@ void VulkanExampleBase::updateOverlay()
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6);
     ImGui::PushStyleColor(ImGuiCol_WindowBg,ImVec4(.025f,.055f,.09f,.94f));
-    ImGui::PushStyleColor(ImGuiCol_TitleBg,ImVec4(.045f,.115f,.16f,1));
-    ImGui::PushStyleColor(ImGuiCol_TitleBgActive,ImVec4(.045f,.145f,.18f,1));
+    ImGui::PushStyleColor(ImGuiCol_TitleBg,ImVec4(.055f,.102f,.149f,1));
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive,ImVec4(.082f,.137f,.196f,1));
 	if (ui.visible) {
     ImGui::SetNextWindowPos(ImVec2(10 * ui.scale, 10 * ui.scale));
 	ImGui::SetNextWindowSize(ImVec2(0, 0), ImGuiSetCond_FirstUseEver);
 	char heading[80];
-    if(rkPort)snprintf(heading,sizeof heading,"RKFG  0.3.5   |   Web %d###rkfg",rkPort);
-    else snprintf(heading,sizeof heading,"RKFG  0.3.5   |   Web ...###rkfg");
+    if(rkPort)snprintf(heading,sizeof heading,"RKFG  0.7.1   |   Web %d###rkfg",rkPort);
+    else snprintf(heading,sizeof heading,"RKFG  0.7.1   |   Web ...###rkfg");
     ImGui::Begin(heading, nullptr,  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
 	#if defined(VK_USE_PLATFORM_ANDROID_KHR)
 	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 5.0f * ui.scale));
@@ -830,17 +829,6 @@ void VulkanExampleBase::updateOverlay()
 	ImGui::PopStyleVar();
 #endif
     ImGui::End();
-    }
-    // Külön ablak a jobb felső sarokban. A menü megtartja a fókuszt.
-    if (mini) {
-        const float gap=16.f*ui.scale;
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x-gap,gap),ImGuiCond_Always,ImVec2(1.f,0.f));
-        ImGui::SetNextWindowBgAlpha(.88f);
-        if (ImGui::Begin("RKFG Mini",nullptr,ImGuiWindowFlags_AlwaysAutoResize |
-            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-            ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
-            ImGuiWindowFlags_NoSavedSettings)){drawMiniMonitor();monitorPrepared=true;}
-        ImGui::End();
     }
     ImGui::PopStyleColor(3);
 	ImGui::PopStyleVar(2);
@@ -857,14 +845,12 @@ void VulkanExampleBase::updateOverlay()
 
 void VulkanExampleBase::drawUI(const VkCommandBuffer commandBuffer)
 {
-    monitorSubmitted=false;
-	if (settings.overlay && (ui.visible || mini)) {
+	if (settings.overlay && ui.visible) {
 		const VkViewport viewport{ .width = (float)width, .height = (float)height, .minDepth = 0.0f, .maxDepth = 1.0f};
 		const VkRect2D scissor{ .extent = {.width = width, .height = height } };
 		vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
 		vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
 		ui.draw(commandBuffer, currentBuffer);
-        monitorSubmitted=mini&&monitorPrepared;
 	}
 }
 

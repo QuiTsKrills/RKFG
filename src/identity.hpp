@@ -1,5 +1,6 @@
 #pragma once
 #include "rkfg_web.hpp"
+#include "overlay/overlay.hpp"
 #include <dirent.h>
 #include <cstring>
 namespace rkfg {
@@ -17,10 +18,11 @@ public:
         if(c.online||now<next)return;
         next=now+1;
 #ifdef VK_EXAMPLE_PS5
-        const char* path="/mnt/sandbox";
+        int pid=-1;std::string title;
+        if(!overlay::running(pid,title)){c.detection=-1;return;} // no answer: what was known stays
+        c.gamePid=pid>0?pid:0;c.appTitle=pid>0&&validTitle(title)?title:"";c.detection=!c.appTitle.empty();
 #else
         const char* path="rkfg-state/titles";
-#endif
         // Directory names are hints only. Never open another application's files.
         DIR* dir=opendir(path);
         c.appTitle.clear();c.detection=dir?0:-1;
@@ -34,7 +36,8 @@ public:
             if(!c.appTitle.empty()&&c.appTitle!=id){c.appTitle.clear();c.detection=3;break;}
             c.appTitle=id;c.detection=1;
         }
-        closedir(dir);
+        closedir(dir);c.gamePid=c.detection==1?int(std::hash<std::string>{}(c.appTitle)>>34):c.detection==3?c.gamePid:0;
+#endif
     }
 };
 }

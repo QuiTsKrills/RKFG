@@ -1,0 +1,38 @@
+#version 450
+// SPDX-License-Identifier: MIT. FSR 3.1 frame interpolation; credits: THIRD_PARTY_NOTICES.txt.
+// Copyright (C) Advanced Micro Devices, Inc., for what comes from the FidelityFX SDK.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#include "fsr3_block.glsl"
+layout(set = 0, binding = 1) uniform sampler2D srcFrame;
+layout(set = 0, binding = 2, r8) uniform writeonly image2D dstLuma;
+vec3 unpack_sw_hdr(ivec2 q)
+{
+    uvec4 u = uvec4(texelFetch(srcFrame, q, 0) * 255.0 + 0.5);
+    uint w = u.r | (u.g << 8u) | (u.b << 16u) | (u.a << 24u);
+    return vec3(float(w & 1023u), float((w >> 10u) & 1023u), float((w >> 20u) & 1023u)) * 0.25;
+}
+void main()
+{
+    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.w) || o.y >= int(pc.h))
+        return;
+    float y;
+    if ((pc.flags & 1u) == 0u)
+    {
+        vec2 inv = 1.0 / vec2(float(pc.w), float(pc.h));
+        vec3 c0 = textureLod(srcFrame, (vec2(o) + vec2(0.25, 0.25)) * inv, 0.0).rgb;
+        vec3 c1 = textureLod(srcFrame, (vec2(o) + vec2(0.75, 0.75)) * inv, 0.0).rgb;
+        y = dot((c0 + c1) * 127.5, vec3(0.2627, 0.6780, 0.0593));
+    }
+    else
+    {
+        ivec2 base = o * 8;
+        ivec2 hi = textureSize(srcFrame, 0) - 1;
+        vec3 c0 = unpack_sw_hdr(min(base + ivec2(2, 2), hi));
+        vec3 c1 = unpack_sw_hdr(min(base + ivec2(6, 6), hi));
+        y = dot((c0 + c1) * 0.5, vec3(0.2627, 0.6780, 0.0593));
+    }
+    uint luma = uint(clamp(y + 0.5, 0.0, 255.0));
+    imageStore(dstLuma, o, luma_px(luma));
+}

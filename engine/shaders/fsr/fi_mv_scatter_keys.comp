@@ -1,0 +1,32 @@
+#version 450
+// SPDX-License-Identifier: MIT. FSR 3.1 frame interpolation; credits: THIRD_PARTY_NOTICES.txt.
+// Copyright (C) Advanced Micro Devices, Inc., for what comes from the FidelityFX SDK.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+const uint MW = 1280u, MH = 720u, MN = MW * MH;
+const float INV_S720 = 1.0 / 3.0;
+#include "fsr3_block.glsl"
+layout(set = 0, binding = 1) uniform sampler2D dmCurr;
+layout(std430, set = 0, binding = 2) buffer Keys { uint k[]; } keys;
+void splat_keys(uint which, vec2 pos, uint key)
+{
+    ivec2 f = ivec2(floor(pos));
+    for (int j = 0; j < 4; ++j)
+    {
+        ivec2 q = f + ivec2(j & 1, j >> 1);
+        if (q.x >= 0 && q.y >= 0 && q.x < int(MW) && q.y < int(MH))
+            atomicMax(keys.k[which * MN + uint(q.y) * MW + uint(q.x)], key);
+    }
+}
+void main()
+{
+    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(MW) || o.y >= int(MH))
+        return;
+    vec4 dm = texelFetch(dmCurr, o, 0);
+    vec2 mv720 = dm.xy * INV_S720;
+    uint key = floatBitsToUint(max(dm.z, 1e-4));
+    splat_keys(0u, vec2(o) + (1.0 - pc.t) * mv720, key);
+    if (pc.dir > 1u)
+        splat_keys(1u, vec2(o) + (1.0 - (2.0 / 3.0)) * mv720, key);
+}

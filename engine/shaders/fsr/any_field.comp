@@ -1,0 +1,59 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later. RKFG: frame interpolation from finished pictures only.
+// For each 8x8 or so pixels of the added frame: of the flow's vectors around here, the one along which both pictures agree best.
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#include "fsr3_block.glsl"
+layout(set = 0, binding = 1) uniform sampler2D lumaNew;
+layout(set = 0, binding = 2) uniform sampler2D lumaOld;
+layout(set = 0, binding = 3) uniform sampler2D flow; // from the new picture to the old one, in texels of the luma
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D field; // vector in parts of the picture, how badly it fits
+float cost(vec2 at, vec2 v, vec2 inv)
+{
+    float e = 0.0;
+    [[dont_unroll]] for (int y = -2; y <= 2; ++y)
+        [[unroll]] for (int x = -2; x <= 2; ++x)
+        {
+            const vec2 q = at + vec2(x, y) * 1.5;
+            const vec2 a = (q - v * (1.0 - pc.t)) * inv, b = (q + v * pc.t) * inv;
+            e += min(abs(textureLod(lumaNew, a, 0.0).x - textureLod(lumaOld, b, 0.0).x), 0.25);
+        }
+    return e * (255.0 / 25.0);
+}
+void main()
+{
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.w) || o.y >= int(pc.h))
+        return;
+    const vec2 size = vec2(textureSize(lumaNew, 0)), inv = 1.0 / size;
+    const vec2 at = (vec2(o) + 0.5) * size / vec2(pc.w, pc.h);
+    const ivec2 hi = textureSize(flow, 0) - 1;
+    vec2 best = vec2(0.0);
+    float least = cost(at, best, inv) - 0.3; // what stands still, stands still
+    // the block that comes by here lies half its way off
+    const ivec2 near = clamp(ivec2(at / 8.0), ivec2(0), hi);
+    const vec2 guess = texelFetch(flow, near, 0).xy;
+    const vec2 mid = (at - guess * (1.0 - pc.t)) / 8.0 - 0.5;
+    [[dont_unroll]] for (int y = -1; y <= 1; ++y)
+        [[dont_unroll]] for (int x = -1; x <= 1; ++x)
+        {
+            const vec2 v = texelFetch(flow, clamp(ivec2(round(mid)) + ivec2(x, y), ivec2(0), hi), 0).xy;
+            const float c = cost(at, v, inv) + 0.02 * float(abs(x) + abs(y));
+            if (c < least) { least = c; best = v; }
+        }
+    const float c0 = cost(at, guess, inv);
+    if (c0 < least) { least = c0; best = guess; }
+    // finer than the search was
+    [[dont_unroll]] for (float s = 0.5; s > 0.1; s *= 0.5)
+    {
+        const vec2 from = best;
+        [[dont_unroll]] for (int i = 0; i < 4; ++i)
+        {
+            const vec2 v = from + (i < 2 ? vec2(i == 0 ? s : -s, 0.0) : vec2(0.0, i == 2 ? s : -s));
+            const float c = cost(at, v, inv) + 0.05;
+            if (c < least) { least = c; best = v; }
+        }
+    }
+    imageStore(field, o, vec4(best * inv, least, 0.0));
+}

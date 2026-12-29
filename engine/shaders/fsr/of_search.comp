@@ -1,0 +1,157 @@
+#version 450
+// SPDX-License-Identifier: MIT. FSR 3.1 frame interpolation; credits: THIRD_PARTY_NOTICES.txt.
+// Copyright (C) Advanced Micro Devices, Inc., for what comes from the FidelityFX SDK.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+#include "fsr3_block.glsl"
+layout(set = 0, binding = 1) uniform sampler2D lumaFirst;
+layout(set = 0, binding = 2) uniform sampler2D lumaSecond;
+layout(set = 0, binding = 3) uniform sampler2D predFlow;
+layout(set = 0, binding = 4, rg16f) uniform writeonly image2D outFlow;
+layout(std430, set = 0, binding = 5) readonly buffer ScdState
+{
+    uint flags;
+    uint history;
+    float last_val;
+    uint pad;
+    float div[9];
+} scd;
+shared uint sBlock[64];
+shared uint sWin[256];
+shared uint sSad[64];
+shared uint sReduce[64];
+uint lds_min_64(uint tid, uint val)
+{
+    sReduce[tid] = val;
+    barrier();
+    if (tid < 32u) sReduce[tid] = min(sReduce[tid], sReduce[tid + 32u]);
+    barrier();
+    if (tid < 16u) sReduce[tid] = min(sReduce[tid], sReduce[tid + 16u]);
+    barrier();
+    if (tid < 8u)  sReduce[tid] = min(sReduce[tid], sReduce[tid + 8u]);
+    barrier();
+    if (tid < 4u)  sReduce[tid] = min(sReduce[tid], sReduce[tid + 4u]);
+    barrier();
+    if (tid < 2u)  sReduce[tid] = min(sReduce[tid], sReduce[tid + 2u]);
+    barrier();
+    if (tid < 1u)  sReduce[tid] = min(sReduce[tid], sReduce[tid + 1u]);
+    barrier();
+    return sReduce[0];
+}
+uint lds_sum_64(uint tid, uint val)
+{
+    sReduce[tid] = val;
+    barrier();
+    if (tid < 32u) sReduce[tid] += sReduce[tid + 32u];
+    barrier();
+    if (tid < 16u) sReduce[tid] += sReduce[tid + 16u];
+    barrier();
+    if (tid < 8u)  sReduce[tid] += sReduce[tid + 8u];
+    barrier();
+    if (tid < 4u)  sReduce[tid] += sReduce[tid + 4u];
+    barrier();
+    if (tid < 2u)  sReduce[tid] += sReduce[tid + 2u];
+    barrier();
+    if (tid < 1u)  sReduce[tid] += sReduce[tid + 1u];
+    barrier();
+    return sReduce[0];
+}
+void main()
+{
+    uint tid = gl_LocalInvocationID.x;
+    ivec2 ofPos = ivec2(gl_WorkGroupID.xy);
+    if ((scd.flags & 1u) != 0u)
+    {
+        if (tid == 0u && ofPos.x < int(pc.w) && ofPos.y < int(pc.h))
+            imageStore(outFlow, ofPos, vec4(0.0));
+        return;
+    }
+    ivec2 lumaHi = textureSize(lumaFirst, 0) - 1;
+    ivec2 predHi = textureSize(predFlow, 0) - 1;
+    bool usePred = (pc.level + 1u) < pc.num_levels;
+    ivec2 currentVector = ivec2(0);
+    if (usePred)
+    {
+        vec2 pv = texelFetch(predFlow, clamp(ofPos, ivec2(0), predHi), 0).xy;
+        currentVector = ivec2(round(pv));
+    }
+    int sx = int(tid & 7u);
+    int sy = int(tid >> 3u);
+    ivec2 blockOrigin = ofPos * 8;
+    ivec2 firstCoord = clamp(blockOrigin + ivec2(sx, sy), ivec2(0), lumaHi);
+    uint firstPx = luma_at(lumaFirst, firstCoord);
+    sBlock[tid] = firstPx;
+    ivec2 winOrigin = blockOrigin + currentVector - ivec2(4, 4);
+    for (int k = 0; k < 4; ++k)
+    {
+        uint idx = tid + uint(k) * 64u;
+        int wx = int(idx & 15u);
+        int wy = int(idx >> 4u);
+        sWin[idx] = luma_at(lumaSecond, clamp(winOrigin + ivec2(wx, wy), ivec2(0), lumaHi));
+    }
+    barrier();
+    uint sad = 0u;
+    for (int r = 0; r < 8; ++r)
+    {
+        int bOff = r * 8;
+        int wOff = (sy + r) * 16 + sx;
+        sad += uint(abs(int(sBlock[bOff + 0]) - int(sWin[wOff + 0])) +
+                    abs(int(sBlock[bOff + 1]) - int(sWin[wOff + 1])) +
+                    abs(int(sBlock[bOff + 2]) - int(sWin[wOff + 2])) +
+                    abs(int(sBlock[bOff + 3]) - int(sWin[wOff + 3])) +
+                    abs(int(sBlock[bOff + 4]) - int(sWin[wOff + 4])) +
+                    abs(int(sBlock[bOff + 5]) - int(sWin[wOff + 5])) +
+                    abs(int(sBlock[bOff + 6]) - int(sWin[wOff + 6])) +
+                    abs(int(sBlock[bOff + 7]) - int(sWin[wOff + 7])));
+    }
+    sSad[tid] = sad;
+    int dx = sx - 4;
+    int dy = sy - 4;
+    uint dist = uint(abs(dx) + abs(dy));
+    uint key = (sad << 16u) | (dist << 8u) | (uint(sy) << 3u) | uint(sx);
+    uint minKey = lds_min_64(tid, key);
+    uint zeroSadSum = 0xffffffffu;
+    if (pc.level == 0u)
+    {
+        uint zeroPx = luma_at(lumaSecond, firstCoord);
+        uint zeroDiff = uint(abs(int(firstPx) - int(zeroPx)));
+        zeroSadSum = lds_sum_64(tid, zeroDiff);
+    }
+    if (tid == 0u && ofPos.x < int(pc.w) && ofPos.y < int(pc.h))
+    {
+        int bestX = int(minKey & 7u);
+        int bestY = int((minKey >> 3u) & 7u);
+        uint bestSad = minKey >> 16u;
+        vec2 outVec = vec2(currentVector + ivec2(bestX - 4, bestY - 4));
+        if (pc.level == 0u)
+        {
+            if (zeroSadSum <= bestSad + 16u)
+            {
+                outVec = vec2(0.0);
+            }
+            else
+            {
+                float sadC = float(bestSad);
+                vec2 sub = vec2(0.0);
+                if (bestX > 0 && bestX < 7)
+                {
+                    float sadL = float(sSad[bestY * 8 + (bestX - 1)]);
+                    float sadR = float(sSad[bestY * 8 + (bestX + 1)]);
+                    float d = sadL - 2.0 * sadC + sadR;
+                    if (d > 1.0)
+                        sub.x = clamp(0.5 * (sadL - sadR) / d, -0.5, 0.5);
+                }
+                if (bestY > 0 && bestY < 7)
+                {
+                    float sadU = float(sSad[(bestY - 1) * 8 + bestX]);
+                    float sadD = float(sSad[(bestY + 1) * 8 + bestX]);
+                    float d = sadU - 2.0 * sadC + sadD;
+                    if (d > 1.0)
+                        sub.y = clamp(0.5 * (sadU - sadD) / d, -0.5, 0.5);
+                }
+                outVec += sub;
+            }
+        }
+        imageStore(outFlow, ofPos, vec4(outVec, 0.0, 0.0));
+    }
+}

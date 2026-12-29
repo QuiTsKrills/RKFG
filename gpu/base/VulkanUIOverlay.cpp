@@ -38,12 +38,13 @@ namespace vks
 		ImGui::CreateContext();
 		// Color scheme
 		ImGuiStyle& style = ImGui::GetStyle();
-        const ImVec4 mint(.545f,.976f,.769f,1), dark(.063f,.078f,.086f,.96f);
+        const ImVec4 mint(.545f,.976f,.769f,1), dark(.025f,.055f,.09f,.94f);
         style.WindowRounding=12;style.FrameRounding=7;
         style.FramePadding=ImVec2(10,6);style.WindowPadding=ImVec2(14,12);
         style.Colors[ImGuiCol_WindowBg]=dark;
         for(auto c:{ImGuiCol_TitleBg,ImGuiCol_TitleBgActive,ImGuiCol_TitleBgCollapsed,
-             ImGuiCol_Button,ImGuiCol_FrameBg,ImGuiCol_Header})style.Colors[c]=ImVec4(.14f,.22f,.21f,1);
+             ImGuiCol_Button,ImGuiCol_FrameBg,ImGuiCol_Header})style.Colors[c]=ImVec4(.082f,.137f,.196f,1);
+        style.Colors[ImGuiCol_TextDisabled]=ImVec4(.62f,.66f,.73f,1);style.Colors[ImGuiCol_Text]=ImVec4(.96f,.97f,.99f,1);
         for(auto c:{ImGuiCol_ButtonHovered,ImGuiCol_HeaderHovered,ImGuiCol_FrameBgHovered,
             ImGuiCol_ButtonActive,ImGuiCol_HeaderActive,ImGuiCol_FrameBgActive})style.Colors[c]=ImVec4(.10f,.40f,.31f,1);
         for(auto c:{ImGuiCol_NavHighlight,ImGuiCol_CheckMark,ImGuiCol_SliderGrab,ImGuiCol_SliderGrabActive})style.Colors[c]=mint;

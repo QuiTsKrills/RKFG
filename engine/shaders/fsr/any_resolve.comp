@@ -1,0 +1,75 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later. RKFG: frame interpolation from finished pictures only.
+// The added frame: each pixel picks among the vectors around it, then takes both pictures, or the one that shows what the other hides.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#include "fsr3_block.glsl"
+layout(set = 0, binding = 1) uniform sampler2D pictureOld;
+layout(set = 0, binding = 2) uniform sampler2D pictureNew;
+layout(set = 0, binding = 3) uniform sampler2D field;
+layout(set = 0, binding = 4, rgba8) uniform writeonly image2D outImg;
+vec3 older(vec2 p) { return textureLod(pictureOld, p, 0.0).rgb; }
+vec3 newer(vec2 p) { return textureLod(pictureNew, p, 0.0).rgb; }
+float differ(vec3 a, vec3 b) { return dot(abs(a - b), vec3(0.3, 0.55, 0.15)); }
+void main()
+{
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.w) || o.y >= int(pc.h))
+        return;
+    const vec2 inv = 1.0 / vec2(pc.w, pc.h), at = (vec2(o) + 0.5) * inv;
+    const vec4 a0 = texelFetch(pictureOld, o, 0), b0 = texelFetch(pictureNew, o, 0);
+    // text and signs that stay in place are the same in both, to the last bit; one such pixel may be chance, several are not
+    if (differ(a0.rgb, b0.rgb) < 0.002)
+    {
+        const ivec2 hi = ivec2(pc.w, pc.h) - 1;
+        int same = 0;
+        for (int i = 0; i < 8; ++i)
+        {
+            const ivec2 q = clamp(o + ivec2(i < 3 ? -1 : i < 5 ? 0 : 1, i < 3 ? i - 1 : i < 5 ? (i - 3) * 2 - 1 : i - 6), ivec2(0), hi);
+            same += differ(texelFetch(pictureOld, q, 0).rgb, texelFetch(pictureNew, q, 0).rgb) < 0.002 ? 1 : 0;
+        }
+        if (same >= 5) { imageStore(outImg, o, b0); return; }
+    }
+    const vec2 cells = vec2(textureSize(field, 0));
+    const vec2 cell = at * cells - 0.5;
+    const ivec2 base = ivec2(floor(cell));
+    const vec2 part = cell - vec2(base);
+    vec2 best = vec2(0.0);
+    float least = 1e9, only = 0.0;
+    for (int i = 0; i < 4; ++i)
+    {
+        const ivec2 c = ivec2(i & 1, i >> 1);
+        const vec4 f = texelFetch(field, clamp(base + c, ivec2(0), ivec2(cells) - 1), 0);
+        const vec2 w2 = mix(1.0 - part, part, vec2(c));
+        float e = 0.0;
+        for (int k = 0; k < 5; ++k)
+        {
+            const vec2 q = at + inv * 1.5 * (k == 0 ? vec2(0.0) : k == 1 ? vec2(1.0) : k == 2 ? vec2(-1.0) : k == 3 ? vec2(1.0, -1.0) : vec2(-1.0, 1.0));
+            e += differ(newer(q - f.xy * (1.0 - pc.t)), older(q + f.xy * pc.t));
+        }
+        e = e * 0.2 + 0.02 * (1.0 - w2.x * w2.y) + 0.0002 * f.z;
+        if (e < least) { least = e; best = f.xy; only = f.w; }
+    }
+    const vec2 pn = at - best * (1.0 - pc.t), po = at + best * pc.t;
+    const vec3 n = newer(pn), p = older(po);
+    const float off = differ(n, p);
+    float w = pc.t; // the new one's share
+    const bool in_n = all(greaterThanEqual(pn, vec2(0.0))) && all(lessThanEqual(pn, vec2(1.0)));
+    const bool in_o = all(greaterThanEqual(po, vec2(0.0))) && all(lessThanEqual(po, vec2(1.0)));
+    if (in_n != in_o)
+        w = in_n ? 1.0 : 0.0;
+    else if (off > 0.02)
+    {
+        // at the rim of a hidden part: as its middle
+        for (int i = 0; i < 8 && only < 0.5; ++i)
+        {
+            const ivec2 d = ivec2(i < 3 ? -1 : i < 5 ? 0 : 1, i < 3 ? i - 1 : i < 5 ? (i - 3) * 2 - 1 : i - 6);
+            const vec4 f = texelFetch(field, clamp(ivec2(at * cells) + d * 2, ivec2(0), ivec2(cells) - 1), 0);
+            const vec2 e = abs(f.xy - best) * cells;
+            if (max(e.x, e.y) < 0.4) only = f.w;
+        }
+        if (only > 0.5)
+        w = mix(pc.t, only < 1.5 ? 1.0 : 0.0, smoothstep(0.02, 0.06, off));
+    }
+    imageStore(outImg, o, vec4(mix(p, n, w), b0.a));
+}

@@ -1,0 +1,335 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later. Credits: THIRD_PARTY_NOTICES.txt.
+// The picture guard: looks at each pixel of an added frame and replaces what neither frame of the game has where the motion says
+// it should be. T_GEN is the time of the added frame between the two. Built by engine/shaders/build.sh.
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform Params { int EW, EH; } pc;
+#ifndef OUT_W
+#define OUT_W 3840
+#define OUT_H 2160
+#endif
+#define OSI(x) ((x) * OUT_W / 3840)
+#define OSF(x) ((x) * float(OUT_W) / 3840.0)
+#if OUT_W != 2560   
+#define MTW 288
+#define MTH 162
+#define MB1 400000
+#define MB2 800000
+#define MREF 850000
+#else
+#define MTW 320
+#define MTH 180
+#define MB1 470000
+#define MB2 940000
+#define MREF 1000000
+#endif
+#ifndef T_GEN
+#define T_GEN 0.5
+#endif
+const float T = T_GEN;
+layout(binding = 0) uniform sampler samp;
+layout(binding = 1) uniform texture2D prevt;
+layout(binding = 2) uniform texture2D curt;
+layout(binding = 3) uniform texture2D mvt;
+layout(binding = 4) uniform texture2D dpt;
+layout(binding = 5) uniform texture2D pdt;
+layout(binding = 6) uniform texture2D uit;
+layout(std430, binding = 7) readonly buffer MSK { uint m[]; } msk;
+layout(std430, binding = 8) readonly buffer EXTB { uint e[]; } ext;
+layout(std430, binding = 10) readonly buffer UI { uint w[]; } ui;
+layout(binding = 9, rgba8) uniform image2D outi;
+const vec2 OS = vec2(float(OUT_W), float(OUT_H));
+#if OUT_W == 3840
+#define HUDI(o) (o)
+#else
+#define HUDI(o) clamp(ivec2(round((vec2(o) + 0.5) * vec2(textureSize(uit, 0)) / OS - 0.5)), ivec2(0), textureSize(uit, 0) - 1)
+#endif
+vec3 samp4k(texture2D t, vec2 o) { return textureLod(sampler2D(t, samp), (o + 0.5) / OS, 0.0).rgb; }
+#ifdef CAREFUL
+// The game marks pixels without a vector with a huge number, and a cut leaves nonsense: neither may fetch a pixel from afar.
+vec2 motion(ivec2 p) { vec2 v = texelFetch(mvt, p, 0).xy; return dot(v, v) < 360000.0 ? v : vec2(0.0); }
+// A pixel fetched along a vector that is brighter than everything around its new place, in both frames of the game and in
+// the added one, was fetched from the wrong place.
+vec3 settled(ivec2 o, vec3 c) {
+	vec3 top = imageLoad(outi, o).rgb;
+	for (int j = 0; j < 9; j++) {
+		float a = float(j) * 0.7853982, r = j == 8 ? 0.0 : (j & 1) == 0 ? 4.0 : 12.0;
+		ivec2 q = clamp(o + ivec2(round(vec2(cos(a), sin(a)) * r)), ivec2(0), ivec2(OUT_W - 1, OUT_H - 1));
+		top = max(top, max(texelFetch(curt, q, 0).rgb, texelFetch(prevt, q, 0).rgb));
+	}
+	return min(c, top + 0.05);
+}
+#else
+vec2 motion(ivec2 p) { return texelFetch(mvt, p, 0).xy; }
+vec3 settled(ivec2 o, vec3 c) { return c; }
+#endif
+void dil(ivec2 p, int RW, int RH, out vec2 m, out float d) {
+	d = -1.0; m = vec2(0.0);
+	for (int j = 0; j < 9; j++) {
+		ivec2 q = clamp(p + ivec2(j % 3 - 1, j / 3 - 1), ivec2(0), ivec2(RW - 1, RH - 1));
+		float dq = texelFetch(dpt, q, 0).x;
+		if (dq > d) { d = dq; m = motion(q); }
+	}
+}
+float maxc(vec3 v) { return max(v.r, max(v.g, v.b)); }
+float rdif(vec3 x, vec3 y, vec3 a, vec3 b) { return maxc(abs(x - y)) / max(0.06, max(maxc(a), maxc(b))); }
+#if OUT_W == 3840
+float hudat(vec2 o) { vec4 u = texelFetch(uit, clamp(ivec2(round(o)), ivec2(0), ivec2(3839, 2159)), 0); return max(u.a, maxc(u.rgb)); }
+#else
+float hudat(vec2 o) { ivec2 hs = textureSize(uit, 0); vec4 u = texelFetch(uit, clamp(ivec2(round((o + 0.5) * vec2(hs) / OS - 0.5)), ivec2(0), hs - 1), 0); return max(u.a, maxc(u.rgb)); }
+#endif
+float hudz(vec2 p) {
+	vec4 R[3] = vec4[](vec4(0.0, 0.0, 900.0, 260.0), vec4(2900.0, 0.0, 3840.0, 330.0), vec4(0.0, 1560.0, 900.0, 2160.0));
+	float z = 0.0;
+	for (int i = 0; i < 3; i++) { vec2 d = max(max(R[i].xy - p, p - R[i].zw), vec2(0.0)); z = max(z, 1.0 - smoothstep(0.0, 16.0, length(d))); }
+	return z;
+}
+void main() {
+	ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+	if (o.x >= OUT_W || o.y >= OUT_H) return;
+#if OUT_W == 3840
+	if ((ui.w[12] & 0x80001000u) == 0x1000u && hudat(vec2(o)) > 0.02) {
+		float hz = hudz(vec2(o) + 0.5);
+		if (hz > 0.0) imageStore(outi, o, vec4(mix(imageLoad(outi, o).rgb, texelFetch(curt, o, 0).rgb, hz), 1.0));
+		return;
+	}
+#endif
+	int RW = max(int(ext.e[0]), 1), RH = max(int(ext.e[1]), 1);
+	vec2 s = vec2(RW, RH) / OS;
+	float k = float(RW) / float(pc.EW);
+	vec2 r = (vec2(o) + 0.5) * s - 0.5;
+	ivec2 ri = clamp(ivec2(round(r)), ivec2(0), ivec2(RW - 1, RH - 1));
+	if ((ui.w[12] & 0x4000u) != 0u) {
+		int bx = min(ri.x >> 3, MTW - 1), by = min(ri.y >> 3, MTH - 1);
+		if ((msk.m[MB2 + by * MTW + bx] & 1u) == 0u) return;
+		if ((ui.w[12] & 0x8000u) != 0u && by >= 10 && (msk.m[MB2 + (by - 10) * MTW + bx] & 1u) != 0u) return;
+	}
+	if (hudat(vec2(o)) > 0.02) {
+		vec3 hc = texelFetch(curt, o, 0).rgb;
+		bool still = maxc(abs(hc - texelFetch(prevt, o, 0).rgb)) < 0.03;
+		for (int j = 0; j < 8 && still; j++) {
+			ivec2 q = clamp(o + ivec2(round(vec2(cos(float(j) * 0.7853982), sin(float(j) * 0.7853982)) * OSF(96.0))), ivec2(0), ivec2(OUT_W - 1, OUT_H - 1));
+			if (texelFetch(uit, HUDI(q), 0).a >= 0.9 && maxc(abs(texelFetch(curt, q, 0).rgb - texelFetch(prevt, q, 0).rgb)) >= 0.03) still = false;
+		}
+		if (still) imageStore(outi, o, vec4(hc, 1.0));
+		return;
+	}
+	if (ext.e[2] < uint(RW * RH) / 4000u) return;
+	uint F = ui.w[12];
+	if ((F & 0x80000000u) != 0u) return;
+	bool NOV = (F & 0x40000000u) != 0u;
+	bool LEG = (F & 1u) != 0u, BORDA = (F & 2u) != 0u && !NOV, UNIF = (F & 4u) != 0u && !NOV, ZONA = (F & 16u) != 0u;
+	bool LEVE = NOV || (F & 32u) != 0u;
+	{
+		vec4 hu = texelFetch(uit, HUDI(o), 0);
+		if (max(hu.a, maxc(hu.rgb)) > 0.02) {
+			if (LEG && hu.a >= 0.9) imageStore(outi, o, vec4(texelFetch(curt, o, 0).rgb, 1.0));
+			return;
+		}
+	}
+	if (BORDA) {
+		float db = float(min(min(o.x, OUT_W - 1 - o.x), min(o.y, OUT_H - 1 - o.y)));
+		if (db < OSF(240.0)) {
+			const vec3 LW2 = vec3(0.299, 0.587, 0.114);
+			vec3 cb = texelFetch(curt, o, 0).rgb;
+			float lgb = dot(imageLoad(outi, o).rgb, LW2), lcb = dot(cb, LW2), lpb = dot(texelFetch(prevt, o, 0).rgb, LW2);
+			if (lgb < 0.88 * min(lcb, lpb) && min(lcb, lpb) > 0.012) {
+				vec2 bm = motion(ri) * k;
+				vec2 bo = (r - bm * (1.0 - T) + 0.5) / s - 0.5;
+				vec3 bc = (all(greaterThanEqual(bo, vec2(1.0))) && all(lessThan(bo, OS - 2.0)) && hudat(bo) <= 0.02) ? samp4k(curt, bo) : cb;
+				imageStore(outi, o, vec4(settled(o, bc), 1.0)); return;
+			}
+		}
+	}
+	uint mk = msk.m[MB2 + min(ri.y >> 3, MTH - 1) * MTW + min(ri.x >> 3, MTW - 1)];
+	if (NOV && LEG && (mk & 8u) != 0u) {
+		vec3 g0 = imageLoad(outi, o).rgb, c0n = texelFetch(curt, o, 0).rgb, p0n = texelFetch(prevt, o, 0).rgb;
+		vec3 lo = min(c0n, p0n) - 0.10, hi = max(c0n, p0n) + 0.10;
+		if (any(lessThan(g0, lo)) || any(greaterThan(g0, hi))) imageStore(outi, o, vec4(c0n, 1.0));
+	}
+	if (!NOV && LEG && (mk & 8u) != 0u) {
+		vec2 mg = motion(ri) * k;
+		if (dot(mg, mg) > 0.25) {
+			vec2 gco = (r - mg * (1.0 - T) + 0.5) / s - 0.5, gpo = (r + mg * T + 0.5) / s - 0.5;
+			float hc = hudat(gco), hp = hudat(gpo);
+			for (int j = 0; j < 4; j++) {
+				vec2 d = vec2(j == 0 ? 2.0 : j == 1 ? -2.0 : 0.0, j == 2 ? 2.0 : j == 3 ? -2.0 : 0.0);
+				hc = max(hc, hudat(gco + d)); hp = max(hp, hudat(gpo + d));
+			}
+			if (hc > 0.02 || hp > 0.02) {
+				vec3 c0h = texelFetch(curt, o, 0).rgb, p0h = texelFetch(prevt, o, 0).rgb;
+				if (rdif(imageLoad(outi, o).rgb, c0h, c0h, p0h) > 0.15) {
+					if (maxc(abs(c0h - p0h)) < 0.06) { imageStore(outi, o, vec4(c0h, 1.0)); return; }
+					vec3 bg = hc <= 0.02 ? samp4k(curt, gco) : hp <= 0.02 ? samp4k(prevt, gpo) : c0h;
+					imageStore(outi, o, vec4(settled(o, bg), 1.0)); return;
+				}
+			}
+		}
+	}
+	if ((mk & 7u) == 0u && !UNIF) return;
+	if (LEVE && (mk & 3u) == 0u) return;
+	if ((mk & 1u) != 0u) {
+		float dref = uintBitsToFloat(msk.m[MREF]);
+		if (dref > 0.0) {
+			float kc = k * float(pc.EW) / 1920.0, lim = dref * 0.6;
+			ivec2 lm = ivec2(RW - 1, RH - 1); int dy = max(RH * 3 / 100, 8);
+			float bd = -1.0; vec2 bm = vec2(0.0); ivec2 bq = ri;
+			for (int j = 0; j < 9; j++) {
+				ivec2 q = clamp(ri + (j == 0 ? ivec2(0) : j < 5 ? ivec2(j == 1 ? 3 : j == 2 ? -3 : 0, j == 3 ? 3 : j == 4 ? -3 : 0) : ivec2((j & 1) == 1 ? 7 : -7, j < 7 ? 7 : -7)), ivec2(0), lm);
+				float dq = texelFetch(dpt, q, 0).x;
+				if (dq > bd) { bd = dq; bm = motion(q) * kc; bq = q; }
+			}
+			if (NOV) bm = vec2(0.0);
+			if (bd >= lim && texelFetch(dpt, clamp(bq + ivec2(0, dy), ivec2(0), lm), 0).x <= bd * 1.07) {
+				vec2 src = r - bm * (1.0 - T);
+				ivec2 si = ivec2(round(src));
+				float tolm = 1.5 + 0.15 * length(bm);
+				int n = 0;
+				for (int j = 0; j < 9; j++) {
+					ivec2 q = clamp(si + ivec2(j % 3 - 1, j / 3 - 1), ivec2(0), lm);
+					if (texelFetch(dpt, q, 0).x >= lim && (NOV || length(motion(q) * kc - bm) <= tolm)) n++;
+				}
+				float a = smoothstep(3.0, 6.0, float(n));
+				if (a > 0.0) {
+					bool fundo = false; float e = float(RW) / 2304.0;
+					for (int j = 0; j < 16 && !fundo; j++) {
+						float an = float(j & 7) * 0.7854 + float(j >> 3) * 0.39;
+						ivec2 q = clamp(bq + ivec2(round(vec2(cos(an), sin(an)) * (j < 8 ? 40.0 : 110.0) * e)), ivec2(0), lm);
+						fundo = texelFetch(dpt, q, 0).x < bd * 0.75;
+					}
+					if (!fundo) a = 0.0;
+				}
+				vec2 so = (src + 0.5) / s - 0.5;
+				if (a > 0.0 && all(greaterThanEqual(so, vec2(1.0))) && all(lessThan(so, OS - 2.0)) && hudat(so) <= 0.02) {
+					imageStore(outi, o, vec4(mix(imageLoad(outi, o).rgb, settled(o, samp4k(curt, so)), a), 1.0));
+					if (a > 0.999) return;
+				}
+			}
+		}
+	}
+	if ((mk & 2u) != 0u) {
+		bool ph = false;
+		for (int j = 0; j < 8 && !ph; j++) {
+			float an = float(j) * 0.7854;
+			ph = hudat(vec2(o) + vec2(cos(an), sin(an)) * ((j & 1) == 0 ? OSF(150.0) : OSF(300.0))) > 0.02;
+		}
+		if (ph) {
+			float lc = 0.0, lp = 0.0, lg = 0.0;
+			for (int j = 0; j < 5; j++) {
+				ivec2 q = clamp(o + ivec2(j == 1 ? OSI(14) : j == 2 ? -OSI(14) : 0, j == 3 ? OSI(14) : j == 4 ? -OSI(14) : 0), ivec2(0), ivec2(OUT_W - 1, OUT_H - 1));
+				lc += maxc(texelFetch(curt, q, 0).rgb); lp += maxc(texelFetch(prevt, q, 0).rgb); lg += maxc(imageLoad(outi, q).rgb);
+			}
+			float lr = (lc + lp) * 0.5;
+			if (abs(lc - lp) < 0.06 * lr + 0.05 && lg > 0.02) {
+				float w = smoothstep(0.10, 0.20, abs(lg - lr) / max(lr, 0.1));
+				if (w > 0.0) imageStore(outi, o, vec4(clamp(imageLoad(outi, o).rgb * mix(1.0, clamp(lr / lg, 0.5, 2.0), w), 0.0, 1.0), 1.0));
+			}
+		}
+	}
+	if (LEVE && (NOV || (mk & 1u) == 0u)) return;
+	if (ZONA && o.x > OSI(960) && o.x < OSI(2880) && o.y > OSI(1188)) return;
+	if ((mk & 4u) == 0u && !UNIF) return;
+	{
+		vec2 m0 = motion(ri) * k; float d00 = texelFetch(dpt, ri, 0).x;
+		float rr0 = clamp(length(m0) * 1.0 + 6.0, 6.0, 160.0);
+		bool near = false;
+		for (int j = 0; j < 12 && (mk & 4u) != 0u; j++) {
+			float an = float(j & 3) * 1.5708 + 0.785 + float(j >> 2) * 0.39;
+			float rj = j < 4 ? rr0 : j < 8 ? 12.0 : 56.0;
+			ivec2 q = clamp(ivec2(round(r + vec2(cos(an), sin(an)) * rj)), ivec2(0), ivec2(RW - 1, RH - 1));
+			vec2 mq = motion(q) * k; float dq = texelFetch(dpt, q, 0).x;
+			float rel = length(mq - m0);
+			if ((rel > 2.0 + 0.2 * length(m0) && (j < 8 || rel * 0.8 + 6.0 > rj)) || dq > d00 * 1.6 + 1e-6 || d00 > dq * 1.6 + 1e-6) near = true;
+		}
+		if (!near && UNIF) {
+			vec2 ucr = r - m0 * (1.0 - T), upr = r + m0 * T;
+			vec2 uco = (ucr + 0.5) / s - 0.5, upo = (upr + 0.5) / s - 0.5;
+			if (dot(m0, m0) > 1.0 && all(greaterThanEqual(uco, vec2(1.0))) && all(lessThan(uco, OS - 2.0)) && all(greaterThanEqual(upo, vec2(1.0))) && all(lessThan(upo, OS - 2.0))) {
+				vec3 ucs = samp4k(curt, uco), ups = samp4k(prevt, upo), G0 = imageLoad(outi, o).rgb;
+				float agree = rdif(ucs, ups, ucs, ups);
+				float off = min(maxc(abs(G0 - ucs)), maxc(abs(G0 - ups)));
+				float w = smoothstep(0.10, 0.25, off / max(0.06, max(maxc(ucs), maxc(ups)))) * (1.0 - smoothstep(0.08, 0.20, agree));
+				if (w > 0.0) {
+					vec3 c0u = texelFetch(curt, o, 0).rgb, p0u = texelFetch(prevt, o, 0).rgb;
+					if (maxc(abs(c0u - p0u)) < 0.06 && maxc(abs(G0 - c0u)) < 0.06) w = 0.0;
+					float da = min(min(uco.x, OS.x - uco.x), min(uco.y, OS.y - uco.y)), db = min(min(upo.x, OS.x - upo.x), min(upo.y, OS.y - upo.y));
+					w *= smoothstep(2.0, OSF(40.0), min(da, db));
+					bool hc2 = hudat(uco) > 0.02 || hudat(uco + vec2(2.5, 0.0)) > 0.02 || hudat(uco - vec2(2.5, 0.0)) > 0.02;
+					bool hp2 = hudat(upo) > 0.02 || hudat(upo + vec2(2.5, 0.0)) > 0.02 || hudat(upo - vec2(2.5, 0.0)) > 0.02;
+					if (hc2 && hp2) w = 0.0;
+					if (w > 0.0) imageStore(outi, o, vec4(mix(G0, settled(o, hc2 ? ups : ucs), w), 1.0));
+				}
+			}
+			return;
+		}
+		if (!near) return;
+	}
+	vec2 mh = vec2(0.0); float dh = 0.0;
+	{
+		ivec2 lmx = ivec2(RW - 1, RH - 1);
+		vec2 ma = motion(ri) * k; ivec2 sa = ri;
+		for (int j = 0; j < 3; j++) { sa = clamp(ivec2(round(r - ma * (1.0 - T))), ivec2(0), lmx); ma = motion(sa) * k; }
+		float da = texelFetch(dpt, sa, 0).x;
+		bool oka = length(r - ma * (1.0 - T) - vec2(sa)) <= 1.5;
+		float bd2 = -1.0; vec2 mb = vec2(0.0);
+		for (int j = 0; j < 12; j++) {
+			float an = float(j & 3) * 1.5708 + float(j >> 2) * 0.5236; float rj = j < 4 ? 4.0 : j < 8 ? 9.0 : 18.0;
+			ivec2 q = clamp(ri + ivec2(round(vec2(cos(an), sin(an)) * rj)), ivec2(0), lmx);
+			float dq = texelFetch(dpt, q, 0).x;
+			if (dq > bd2) { bd2 = dq; mb = motion(q) * k; }
+		}
+		mh = ma; dh = da;
+		if (bd2 > da * 1.1 + 1e-6 || !oka) {
+			ivec2 sb = ri;
+			for (int j = 0; j < 3; j++) { sb = clamp(ivec2(round(r - mb * (1.0 - T))), ivec2(0), lmx); mb = motion(sb) * k; }
+			float db = texelFetch(dpt, sb, 0).x;
+			bool okb = length(r - mb * (1.0 - T) - vec2(sb)) <= 1.5;
+			if (okb && (db > da || !oka)) { mh = mb; dh = db; }
+		}
+	}
+	vec2 cr = r - mh * (1.0 - T), pr = r + mh * T;
+	vec2 co = (cr + 0.5) / s - 0.5, po = (pr + 0.5) / s - 0.5;
+	ivec2 cri = clamp(ivec2(round(cr)), ivec2(0), ivec2(RW - 1, RH - 1)), pri = clamp(ivec2(round(pr)), ivec2(0), ivec2(RW - 1, RH - 1));
+	vec2 mc = motion(cri) * k;
+	bool c_ok = length(mc - mh) < 1.0 + 0.1 * length(mh);
+	bool p_ok = texelFetch(pdt, pri, 0).x <= dh * 1.15 + 1e-5;
+	bool cin = all(greaterThanEqual(co, vec2(1.0))) && all(lessThan(co, OS - 2.0)) && all(greaterThanEqual(cr, vec2(0.0))) && all(lessThan(cr, vec2(RW - 1, RH - 1)));
+	bool pin = all(greaterThanEqual(po, vec2(1.0))) && all(lessThan(po, OS - 2.0)) && all(greaterThanEqual(pr, vec2(0.0))) && all(lessThan(pr, vec2(RW - 1, RH - 1)));
+	c_ok = c_ok && cin && hudat(co) < 0.02;
+	p_ok = p_ok && pin && hudat(po) < 0.02;
+	if (!(c_ok || p_ok)) return;
+	vec3 G = imageLoad(outi, o).rgb;
+	const float TOL = 0.045;
+	if (c_ok) {
+		vec3 mn = vec3(1.0), mx = vec3(0.0);
+		for (int j = 0; j < 9; j++) { vec3 a = samp4k(curt, co + vec2(float(j % 3 - 1), float(j / 3 - 1)) * 1.5); mn = min(mn, a); mx = max(mx, a); }
+		if (all(greaterThanEqual(G, mn - TOL)) && all(lessThanEqual(G, mx + TOL))) return;
+	}
+	if (p_ok) {
+		vec3 mn = vec3(1.0), mx = vec3(0.0);
+		for (int j = 0; j < 9; j++) { vec3 a = samp4k(prevt, po + vec2(float(j % 3 - 1), float(j / 3 - 1)) * 1.5); mn = min(mn, a); mx = max(mx, a); }
+		if (all(greaterThanEqual(G, mn - TOL)) && all(lessThanEqual(G, mx + TOL))) return;
+	}
+	{
+		vec3 mn = vec3(1.0), mx = vec3(0.0);
+		for (int j = 0; j < 9; j++) { vec3 a = samp4k(curt, vec2(o) + vec2(float(j % 3 - 1), float(j / 3 - 1)) * 1.5); mn = min(mn, a); mx = max(mx, a); }
+		if (all(greaterThanEqual(G, mn - TOL)) && all(lessThanEqual(G, mx + TOL))) {
+			mn = vec3(1.0); mx = vec3(0.0);
+			for (int j = 0; j < 9; j++) { vec3 a = samp4k(prevt, vec2(o) + vec2(float(j % 3 - 1), float(j / 3 - 1)) * 1.5); mn = min(mn, a); mx = max(mx, a); }
+			if (all(greaterThanEqual(G, mn - TOL)) && all(lessThanEqual(G, mx + TOL))) return;
+		}
+	}
+	vec3 cs = samp4k(curt, co), ps = samp4k(prevt, po);
+	vec3 res = c_ok ? cs : ps;
+	{
+		float d0 = texelFetch(dpt, cri, 0).x; int flips = 0;
+		for (int j = 0; j < 4; j++) {
+			ivec2 q = clamp(cri + ivec2(j == 0 ? 1 : j == 1 ? -1 : 0, j == 2 ? 1 : j == 3 ? -1 : 0), ivec2(0), ivec2(RW - 1, RH - 1));
+			float dq = texelFetch(dpt, q, 0).x;
+			if (dq > d0 * 1.3 + 1e-6 || d0 > dq * 1.3 + 1e-6) flips++;
+		}
+		if (flips >= 3) res = (cs + ps) * 0.5;
+	}
+	imageStore(outi, o, vec4(settled(o, res), 1.0));
+}

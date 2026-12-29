@@ -1,4 +1,4 @@
-/* RKFG 0.3.5 · A MihawkGen saját jelenetének webes vezérlése.
+/* RKFG 0.7.1 · A MihawkGen saját jelenetének webes vezérlése.
  * Két eredeti kép között időarányosan számított kép jelenik meg.
  * Grown from the PS5 Vulkan Template starter (MIT, Copyright (C) 2026 Mihawk).
  *
@@ -7,6 +7,8 @@
  */
 
 #include "../../ps5/src/game.hpp"
+#include "../../ps5/src/lsfg.hpp"
+#include <unistd.h>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -25,7 +27,6 @@ public:
     // A menü az aktuális kijelzőütemet követi. A profil csak a lámpára érvényes.
     bool isMenu()const{return tab!=3;}
     rkfg::Web web;
-    rkfg::Readback readback;
     int heavy=0,light=0;
     double nextScale=0;
     double retryAt=0;
@@ -88,7 +89,7 @@ public:
 	fg_context *framegen{ nullptr };
 	VulkanExample() : VulkanExampleBase()
 	{
-		title = "RKFG 0.3.5";
+		title = "RKFG 0.7.1";
 		camera.type = Camera::CameraType::lookat;
 		// Vulkan 1.3's dynamic rendering, as the starter; the base class's helpers
 		// for the swapchain pass transition the stencil too
@@ -103,7 +104,7 @@ public:
 		if (!device) {
 			return;
 		}
-		readback.release();releaseAmd();fg_context_destroy(framegen);
+		releaseAmd();lsfg.destroy();fg_context_destroy(framegen);
 		for (VkPipeline pipeline : { scenePipeline, environmentPipeline, compositePipeline }) {
 			vkDestroyPipeline(device, pipeline, nullptr);
 		}
@@ -475,7 +476,7 @@ public:
         if(small.color.image){destroyImage(small.color);destroyImage(small.depth);destroyImage(small.motion);}
     }
     void amdFailure(){
-        control.amdError=true;control.mode=rkfg::Mode::off;control.fsr=false;
+        control.amdError=true;control.mode=rkfg::Mode::off;control.setGenerator(0);
         control.upscale=0;control.oldRate=0;control.lastFG=false;control.resetMeter();
     }
     // A skálázó önállóan, illetve mindkét generátor előtt is használható.
@@ -517,6 +518,23 @@ public:
         if(activeScale)transition(up,false);
         if(activeFG)transition(mid,false);
         return ok;
+    }
+    rkfg::Lsfg lsfg; // with the user's own file
+    // Loaded when it is first chosen: the shaders take the driver a few seconds.
+    void configureLsfg(){
+        const bool want=!isMenu()&&control.lsfg&&control.mode!=rkfg::Mode::off;
+        if(!want){lsfg.lost();control.lsfgReady=lsfg.ready();control.lsfgFailed=false;return;}
+        if(lsfg.ready()||control.lsfgFailed)return;
+        VK_CHECK_RESULT(vkDeviceWaitIdle(device));
+        const VkImageView views[2]={ring[0].color.view,ring[1].color.view};
+        control.lsfgReady=lsfg.load(device,physicalDevice,"/data/rkfg/lsfg/lsfg4.bin",1920,1080,views,generated[0].view);
+        control.lsfgFailed=!control.lsfgReady;measured.fill(false);control.oldRate=0;control.resetMeter();
+        say("RKFG: LSFG 4 %s",control.lsfgReady?"loaded":"file not usable");
+    }
+    void generatedLayout(VkCommandBuffer cmd,bool begin){
+        imageBarrier(cmd,generated[0].image,VK_IMAGE_ASPECT_COLOR_BIT,begin?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_GENERAL,begin?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            begin?VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT:VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,begin?VK_ACCESS_SHADER_READ_BIT:VK_ACCESS_SHADER_WRITE_BIT,
+            begin?VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT:VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,begin?VK_ACCESS_SHADER_WRITE_BIT:VK_ACCESS_SHADER_READ_BIT);
     }
     std::array<bool,maxConcurrentFrames> frameTimed{};
     double waitSum=0,busyMs=0,lastCpu=-1;
@@ -606,8 +624,7 @@ public:
         
         retryAt=now_seconds()+3;
         control.online=control.direct=control.bridge=true;
-        control.appTitle="PPSA99317";control.detection=2;control.overlayCapable=true;
-        control.readbackOK=readback.init(device,physicalDevice);
+        control.appTitle="PPSA99317";control.detection=2;
         checkCpuClock();
         sampleStart=now_seconds();
     }
@@ -749,9 +766,9 @@ public:
             web.start();retryAt=now_seconds()+5;
         }
         const int beforeRate=control.rate();
-        const bool beforeFsr=control.fsr;
+        const int beforeGenerator=control.generator();
         web.tick(control,now_seconds());
-        if(control.rate()!=beforeRate || beforeFsr!=control.fsr)measured.fill(false);
+        if(control.rate()!=beforeRate || beforeGenerator!=control.generator())measured.fill(false);
         rkPort=linkGame.connected&&linkGame.webPort?int(linkGame.webPort):(web.active()?web.port():0);
         if(menuEpoch<0)menuEpoch=now_seconds();
         if(linkGame.remoteTest&&!wasRemote){tab=3;control.oldRate=0;}
@@ -767,23 +784,18 @@ public:
             sampleStart=now_seconds();baseCount=control.frames;
             previousOut=control.shown;previousReal=control.originals;previousGen=control.generated;
             waitSum=busyMs=sleepTotalMs=0;waitCount=busyCount=0;
-            control.preview.clear();control.previewTime=0;
             if(control.cpuSource)lastCpu=cpuTime(control.cpuSource);
         }
-        mini=control.mini;
         // A két puffer továbbra is átfedésben dolgozhat. Az előző beküldést
         // nem várjuk be külön. Csak a már szükséges várakozásokat mérjük.
         control.lowActive=lateInput;
         VulkanExampleBase::prepareFrame();
         waitSum+=bufferWaitMs;++waitCount;
-        configureAmd();control.applied=activeScale;
+        configureAmd();configureLsfg();control.applied=activeScale;
         VkCommandBuffer cmd=drawCmdBuffers[currentBuffer];
         auto begin=vks::initializers::commandBufferBeginInfo();
         VK_CHECK_RESULT(vkBeginCommandBuffer(cmd,&begin));
         // A prepareFrame már megvárta az ehhez a slothoz tartozó fence-t.
-        if(readback.collect(currentBuffer,control.preview)){
-            control.previewTime=now_seconds();++control.previewId;
-        }
         readTiming();
         const unsigned first=2*(maxConcurrentFrames+currentBuffer);
         if(timed){
@@ -823,8 +835,13 @@ public:
                 }
             }
         }
-        if(plan.draw&&control.readbackOK&&now_seconds()<control.watchUntil&&!(amd&&control.amdError))
-            readback.record(cmd,ring[plan.slot].color.image,currentBuffer,now_seconds());
+        const bool ownFG=!isMenu()&&control.lsfg&&lsfg.ready();
+        if(ownFG&&(plan.draw||plan.t>0)&&timed){
+            vkCmdResetQueryPool(cmd,timestamps,currentBuffer*2,2);
+            vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,currentBuffer*2);
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,0,nullptr);
+        }
+        if(ownFG&&plan.draw)lsfg.drawn(cmd,plan.slot);
         VkImageView view=ring[control.index].color.view;
         // Az ismert vágásnál nincs értelme elindítani a drága számítást.
         // Az előző eredeti kitartása ismétlésként szerepel a statisztikában.
@@ -833,6 +850,9 @@ public:
             plan.t=lastFraction=0;plan.fresh=false;control.lastFG=false;
         }
         if(plan.t>0&&activeFG)view=generated[0].view;
+        else if(plan.t>0&&control.lsfg){
+            if(ownFG&&lsfg.able()){generatedLayout(cmd,true);lsfg.added(cmd,int(currentBuffer),plan.t);generatedLayout(cmd,false);view=generated[0].view;}
+        }
         else if(plan.t>0){
             if(timed){
                 vkCmdResetQueryPool(cmd,timestamps,currentBuffer*2,2);
@@ -847,6 +867,10 @@ public:
                 measured[currentBuffer]=true;
             }
         }else if(!plan.fresh && control.lastFG)view=generated[0].view;
+        if(ownFG&&(plan.draw||plan.t>0)&&timed){
+            vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,currentBuffer*2+1);
+            measured[currentBuffer]=true;
+        }
         if(amd&&control.amdError)view=activeScale?small.color.view:ring[plan.slot].color.view;
         // Csak a ténylegesen kiválasztott köztes textúrát számoljuk.
         const bool sentFG=plan.fresh&&plan.t>0&&view==generated[0].view;
@@ -857,8 +881,6 @@ public:
         VulkanExampleBase::submitFrame();
 
         const double now=now_seconds();
-        // Confirm only after the overlay was drawn and its frame submitted.
-        control.overlayFrame=monitorSubmitted;
         control.sample(now,plan.fresh);
         if(plan.fresh)linkGame.frame(control,now,sentFG,false,plan.draw);
         if(now-sampleStart>=1.0){
@@ -883,26 +905,6 @@ public:
     }
 
     bool wantsLateInput() const override {return prepared && !isMenu() && control.low;}
-    void drawMiniMonitor() override {
-        const auto& c=control;
-        const ImVec4 mint(.545f,.976f,.769f,1);
-            ImGui::TextDisabled("RKFG Test  /  PPSA99317");
-            ImGui::TextColored(mint,"%s   %d FPS",c.menu?"Menu":"Benchmark",c.outFps);
-            if(!c.menu)ImGui::Text("Source %d   FG %d",c.realFps,c.genFps);
-            if(!c.menu&&c.ms>=0)ImGui::Text("FG %.2f ms",c.ms);
-            if(!c.menu&&c.neural())ImGui::Text("Processing %dp%s",c.work,c.failed?" (fallback)":c.quality?"":" Auto");
-            if(c.lowFps>=0)ImGui::Text("1%% low %.1f FPS",c.lowFps);
-            if(c.bench==1)ImGui::Text("Benchmark   %d s",c.left);
-            if(c.bench==2){
-                ImGui::Text("Avg %.1f FPS",c.benchFps);
-                ImGui::Text("Jitter %.2f ms",c.jitter);
-            }
-            if(c.cpu>=0)ImGui::Text("%s %.1f%%",c.cpuSource==2?"Main thread":"CPU",c.cpu);
-            if(c.gpuMs>=0)ImGui::Text("GPU %.2f ms",c.gpuMs);
-            if(c.ram>=0)ImGui::Text("Heap %.0f MiB",c.ram);
-        if(lateInput)ImGui::TextColored(mint,"Low latency");
-    }
-
     void OnUpdateUIOverlay(vks::UIOverlay*) override{
         const ImVec4 mint(.545f,.976f,.769f,1);
         auto button=[&](const char* text,bool active){
@@ -916,7 +918,7 @@ public:
             return hit;
         };
         auto& c=control;
-        const char* tabs[]={"Frame Gen","Upscaling","Benchmark","Monitor"};
+        const char* tabs[]={"Frame Gen","Upscaling","Benchmark","Overlay"};
         for(int i=1;i<=4;++i){
             if(i>1)ImGui::SameLine();
             if(button(tabs[i-1],tab==i)&&tab!=i){
@@ -926,12 +928,16 @@ public:
         }
         ImGui::Separator();
         if(tab==4){
-            if(button("OFF",!c.mini))c.mini=0;
-            ImGui::SameLine();if(button("ON",c.mini))c.mini=1;
+            ImGui::TextUnformatted("Overlay above games");
+            if(button("OFF",!c.prefEnabled))c.prefEnabled=false;
+            ImGui::SameLine();if(button("ON",c.prefEnabled))c.prefEnabled=true;
+            if(!linkGame.connected)ImGui::TextDisabled("Start the RKFG controller to use the overlay");
+            else ImGui::TextDisabled("Position, size and readings: web page, Dashboard");
             return;
         }
         if(c.bench==1){
             if(ImGui::Button("Stop benchmark"))c.bench=0;
+            ImGui::SameLine();ImGui::Text("%d s left",c.left);
             return;
         }
         auto options=[&](const char* label,int& setting,const std::vector<int>& list){
@@ -943,20 +949,22 @@ public:
             ImGui::PopID();
         };
         using M=rkfg::Mode;
-        const auto old=c.mode;const int base=c.base,goal=c.target;const bool fsr=c.fsr;
+        const auto old=c.mode;const int base=c.base,goal=c.target;const int generator=c.generator();
         if(tab==1){
-        if(button("OFF",c.mode==M::off)){c.mode=M::off;c.fsr=false;}
+        if(button("OFF",c.mode==M::off)){c.mode=M::off;c.setGenerator(0);}
         if(c.available){
             ImGui::SameLine();
-            if(button("MihawkGen",!c.fsr&&c.mode!=M::off)){c.fsr=false;if(c.mode==M::off)c.mode=M::fixed;}
+            if(button("MihawkGen",!c.generator()&&c.mode!=M::off)){c.setGenerator(0);if(c.mode==M::off)c.mode=M::fixed;}
         }
-        ImGui::SameLine();if(button("FSR 3.1",c.fsr)){c.fsr=true;c.mode=M::fixed;}
-        if(!c.fsr&&c.mode!=M::off){
+        ImGui::SameLine();if(button("FSR 3.1",c.fsr)){c.setGenerator(1);if(c.mode==M::off)c.mode=M::fixed;}
+        static unsigned looked=0;if(looked++%60==0)c.ownLsfg=access("/data/rkfg/lsfg/lsfg4.bin",R_OK)==0;
+        if(c.ownLsfg||c.lsfg){ImGui::SameLine();if(button("LSFG 4",c.lsfg)){c.setGenerator(2);c.lsfgFailed=false;if(c.mode==M::off)c.mode=M::fixed;}}
+        if(c.mode!=M::off){
             if(button("FIXED 2x",c.mode==M::fixed))c.mode=M::fixed;
             ImGui::SameLine();if(button("ADAPTIVE",c.mode==M::adaptive))c.mode=M::adaptive;
         }
-        options("Base",c.base,{30,40,60});
-        if(c.mode==M::adaptive)options("Target",c.target,{60,90,120});
+        if(c.mode==M::adaptive){const int least=c.base==60?60:30;int goal=std::max(c.target,least);if(ImGui::SliderInt("Target FPS",&goal,least,120))c.target=std::clamp(goal,least,120);}
+        if(c.mode!=M::off)ImGui::TextDisabled(c.lsfg&&c.lsfgFailed?"The LSFG file is for an older version":"Also on in games, from their next start");
         }
         if(tab==2){
         const char* scales[]={"Off","Quality","Balanced","Performance"};
@@ -969,23 +977,31 @@ public:
         return;
         }
         if(tab==1){
-        if(!c.fsr&&c.mode!=M::off){
+        if(c.mode!=M::off){
             const int q=c.quality;
             options("Processing resolution",c.quality,{0,540,720,900,1080,1440});
             if(c.quality==1440)ImGui::TextDisabled("Experimental | 1080p output");
             if(q!=c.quality){if(!c.quality)c.autoStart();c.failed=false;}
         }
-        if(old!=c.mode||base!=c.base||goal!=c.target||fsr!=c.fsr){c.resetMeter();measured.fill(false);}
+        if(old!=c.mode||base!=c.base||goal!=c.target||generator!=c.generator()){c.resetMeter();measured.fill(false);}
         if(button("Low latency",c.low))c.low^=1;
+        ImGui::SameLine();if(button("Force 120 Hz",c.force120))c.force120^=1;
         ImGui::SliderInt("Guard",&c.guard,0,100);
         if(button("Anti-Ghosting",c.cut))c.cut^=1;
         return;
         }
+        options("Base FPS",c.base,{30,40,60});
+        if(base!=c.base){c.resetMeter();measured.fill(false);}
         options("Speed %",c.speed,{50,100,200,400});
         const char* paths[]={"Orbit","Horizontal","Vertical","Cuts"};
         for(int i=0;i<4;i++){if(i)ImGui::SameLine();if(button(paths[i],c.path==i))c.path=i;}
-        if(ImGui::Button("Start benchmark")){c.mini=1;c.startTest();}
+        if(ImGui::Button("Start benchmark"))c.startTest();
         ImGui::SameLine();if(ImGui::Button("Quit"))quit=true;
+        if(c.bench==2){
+            ImGui::TextColored(mint,"Average %.1f FPS",c.benchFps);
+            ImGui::Text("Deviation %.2f ms   Longest frame %.2f ms",c.jitter,c.worst);
+            if(c.gpuSamples)ImGui::Text("Frame generation %.2f ms",c.benchMs);
+        }
     }
 };
 

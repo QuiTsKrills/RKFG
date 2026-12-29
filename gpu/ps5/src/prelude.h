@@ -75,3 +75,4 @@
 #include "readback.hpp"
 
 #include "game.hpp"
+#include "lsfg.hpp"

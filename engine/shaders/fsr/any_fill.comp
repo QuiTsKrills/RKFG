@@ -1,0 +1,64 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later. RKFG: frame interpolation from finished pictures only.
+// Where no vector fits, one of the pictures hides what the other shows. Such squares take the vector most of the good ones around have.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#include "fsr3_block.glsl"
+layout(set = 0, binding = 1) uniform sampler2D field;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D filled;
+bool same(vec2 a, vec2 b)
+{
+    const vec2 d = abs(a - b) * vec2(pc.w, pc.h) * 8.0; // in pixels at 4K
+    return max(d.x, d.y) < 3.0;
+}
+bool moves(vec2 at, vec2 v)
+{
+    const ivec2 q = ivec2(floor(at * vec2(pc.w, pc.h)));
+    if (q.x < 0 || q.y < 0 || q.x >= int(pc.w) || q.y >= int(pc.h)) return false;
+    const vec4 f = texelFetch(field, q, 0);
+    return f.z < 5.0 && same(f.xy, v);
+}
+void main()
+{
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy), size = ivec2(pc.w, pc.h);
+    if (o.x >= size.x || o.y >= size.y)
+        return;
+    const vec4 here = texelFetch(field, o, 0);
+    if (here.z < 5.0) { imageStore(filled, o, here); return; }
+    const ivec2 way[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(1, 1), ivec2(-1, 1), ivec2(1, -1), ivec2(-1, -1));
+    vec2 v[16];
+    float weight[16];
+    int n = 0;
+    for (int i = 0; i < 8; ++i)
+    {
+        int found = 0;
+        for (int d = 1; d <= 20 && found < 2; d += d < 6 ? 1 : 2)
+        {
+            const ivec2 q = o + way[i] * d;
+            if (q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) break;
+            const vec4 f = texelFetch(field, q, 0);
+            if (f.z < 3.0) { v[n] = f.xy; weight[n] = 1.0; n++; found++; }
+        }
+    }
+    // the two motions that meet here
+    vec2 best = here.xy, other = here.xy;
+    float most = 0.0, second = 0.0;
+    for (int turn = 0; turn < 2; ++turn)
+        for (int i = 0; i < n; ++i)
+        {
+            if (turn == 1 && same(v[i], best)) continue;
+            float votes = 0.0;
+            for (int k = 0; k < n; ++k) votes += same(v[i], v[k]) ? 1.0 : 0.0;
+            if (turn == 0 && votes > most) { most = votes; best = v[i]; }
+            if (turn == 1 && votes > second) { second = votes; other = v[i]; }
+        }
+    float side = 0.0;
+    if (most > 0.0 && second > 0.0)
+    {
+        // the nearer thing lies over this place in the picture where the added frame has it right there
+        const vec2 at = (vec2(o) + 0.5) / vec2(size);
+        const bool in_new = moves(at + (other - best) * (1.0 - pc.t), other), in_old = moves(at + (best - other) * pc.t, other);
+        side = in_new == in_old ? 0.0 : in_old ? 1.0 : 2.0;
+    }
+    imageStore(filled, o, vec4(best, here.z, side)); // 1: only the new picture shows it, 2: only the old one
+}

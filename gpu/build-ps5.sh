@@ -1,20 +1,18 @@
 #!/usr/bin/env bash
-# RKFG 0.3.5 – PS5 célfordítás. Csak helyi build, nincs kapcsolat a konzollal.
+# RKFG 0.7.1 – PS5 célfordítás. Csak helyi build, nincs kapcsolat a konzollal.
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 base="${RKFG_BUILD_HOME:-$HOME/.cache/rkfg-021-gpu}"
 mode="${1:-full}"
-case "$mode" in full|--objects|--check|--web-test) ;; *) echo "Használat: bash build-ps5.sh [--objects | --check | --web-test]"; exit 2;; esac
+case "$mode" in full|--objects|--check|--cadence-test) ;; *) echo "Használat: bash build-ps5.sh [--objects | --check | --cadence-test]"; exit 2;; esac
 if [[ "$base" != /* || "$base" == *" "* || "$base" == "$here"* ]]; then echo "A build mappa külön, abszolút, szóközmentes Linux-útvonal legyen."; exit 2; fi
 mkdir -p "$base"
 exec 8>"$base/.lock"
 flock -n 8 || { echo "Már fut egy RKFG fordítás."; exit 2; }
-if [[ "$mode" == --web-test ]]; then
+if [[ "$mode" == --cadence-test ]]; then
     c++ -std=c++20 -O2 "$here/tests/cadence.cpp" -o "$base/cadence"
     "$base/cadence"
-    c++ -std=c++20 -O2 -pthread -DRKFG_HOST_TEST "$here/ps5/src/rkfg_web.cpp" "$here/tests/web_test.cpp" -o "$base/web-test"
-    python3 "$here/tests/test_web.py" "$base/web-test"
     exit 0
 fi
 # Ugyanannak az LLVM telepítésnek az eszközeit használjuk.
@@ -36,7 +34,7 @@ if [[ "$mode" != --objects ]]; then
     test -f "$(clang --print-resource-dir)/lib/linux/libclang_rt.builtins-x86_64.a" || { echo 'Hiányzik a clang-rt fejlesztői csomag.'; exit 2; }
 fi
 if [[ "$mode" == --check ]]; then echo "Alapeszközök OK. A Mesa függőségeit a Meson ellenőrzi."; exit 0; fi
-echo 'RKFG 0.3.5 | PS5 | Frame Gen'
+echo 'RKFG 0.7.1 | PS5 | Frame Gen'
 # A másolat a WSL saját fájlrendszerére kerül, a Windows útvonalban ékezet és szóköz is lehet.
 app="$base/RKFG021GPU"
 mkdir -p "$app"

@@ -1,0 +1,34 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later. FSR 3.1 frame interpolation; credits: THIRD_PARTY_NOTICES.txt.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#include "fsr3_block.glsl"
+layout(set = 0, binding = 1, rgba16f) uniform image2D fine;
+layout(set = 0, binding = 2, rgba16f) uniform readonly image2D parent;
+void main()
+{
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 sz = ivec2(pc.rw, pc.rh);
+    if (o.x >= sz.x || o.y >= sz.y)
+        return;
+    if (imageLoad(fine, o).w > 0.5)
+        return;
+    const ivec2 psz = (sz + 1) / 2, pc0 = min(o / 2, psz - 1);
+    vec4 best = vec4(0.0);
+    float bd = 1e30;
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            const ivec2 q = pc0 + ivec2(dx, dy);
+            if (q.x < 0 || q.y < 0 || q.x >= psz.x || q.y >= psz.y)
+                continue;
+            const vec4 v = imageLoad(parent, q);
+            if (v.w > 0.5 && v.z < bd)
+            {
+                bd = v.z;
+                best = v;
+            }
+        }
+    if (best.w > 0.5)
+        imageStore(fine, o, vec4(best.xyz, 0.75)); 
+}

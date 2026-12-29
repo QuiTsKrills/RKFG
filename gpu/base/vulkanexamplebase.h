@@ -174,13 +174,11 @@ public:
 	uint32_t width = 1280;
 	uint32_t height = 720;
 
-	bool monitorPrepared=false,monitorSubmitted=false;
     int rkPort=0;
-    bool mini=false, lateInput=false;
+    bool lateInput=false;
     double bufferWaitMs=0;
     virtual void paceBeforeInput() {}
     virtual bool wantsLateInput() const { return false; }
-    virtual void drawMiniMonitor() {}
     vks::UIOverlay ui;
 	CommandLineParser commandLineParser;
 

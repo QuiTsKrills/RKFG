@@ -1,5 +1,11 @@
-RKFG 0.2.0 • Third-party notices
-MihawkGen framegen, network and derived components • GPL-3.0-or-later, see LICENSE.md and individual headers.
+RKFG - third-party notices
+
+RKFG itself is GPL-3.0-or-later, see LICENSE. The parts below keep their own licences.
+gpu/ has its own list in gpu/THIRD_PARTY_NOTICES.txt; unlike what that upstream text says about FSR, this repository
+does contain the AMD FidelityFX SDK, in amd/ and gpu/amd/.
+
+MihawkGen frame generation, network and derived components (framegen/, gpu/), Copyright (C) 2026 Mihawk,
+GPL-3.0-or-later. https://github.com/mihawk-99/PS5_MihawkGen - see framegen/LICENSE.md, gpu/LICENSE.md and file headers.
 AMD FidelityFX SDK v1.1.4 (modified Vulkan backend, FSR 3.1.4) • see amd/LICENSE.txt.
 AMD, FSR and FidelityFX are trademarks of Advanced Micro Devices, Inc.
   external/vulkan,
@@ -16,4 +22,44 @@ trainer in train/ can use the outputs of some of them as distillation targets, a
 Trademarks: "PlayStation" and "PS5" belong to Sony Interactive Entertainment Inc.; Vulkan to the Khronos Group Inc.
 This project is not affiliated with or endorsed by either.
 
-Display telemetry compatibility: X1NONs/PrefBar, Copyright (C) 2026 X1NONs, GPL-3.0. https://github.com/X1NONs/PrefBar/tree/v0.4.2 — src/ps5/telemetry/prefbar_telemetry.c and web/backend/web_server.cpp (DCE query interface, status keys and config API). RKFG implements its own controller, sampling and web integration. PrefBar runs separately.
+Display telemetry compatibility: X1NONs/PrefBar, Copyright (C) 2026 X1NONs, GPL-3.0. https://github.com/X1NONs/PrefBar/tree/v0.4.2 - src/ps5/telemetry/prefbar_telemetry.c and web/backend/web_server.cpp (DCE query interface, status keys and config API). RKFG implements its own controller, sampling and web integration. PrefBar runs separately.
+
+Overlay: X1NONs/PrefBar 0.4.2, Copyright (C) 2026 X1NONs, porhe911, erickdavestech, khalifa007, and ps5-payload-dev/shsrv v0.20 (John Tornblom), GPL-3.0-or-later. Copied to overlay/prefbar; changed: log and strike paths in shellui_injector.cpp, colours and touchpad handling in prefbar_shellui.cpp, and sensors.c and flips.c extracted from prefbar_telemetry.c. See overlay/prefbar/CREDITS.md.
+
+miniz 3.0.2, MIT, Copyright 2013-2014 RAD Game Tools and Valve Software, 2010-2014 Rich Geldreich and Tenacious Software LLC. external/miniz/LICENSE. Unpacks the embedded app.
+
+Frame generation engine (engine/): written for RKFG in December 2026, based on LPZ-Framegen v2.0, Copyright (C) 2026 LPZ
+(Lilpez) and contributors, GPL-3.0-or-later. https://github.com/Lilpez/LPZ-Framegen, commit
+158e2eee63310fc92028910b4b85ea67be16a8d4. From it come the method, the places in the game and, unchanged, the data in
+engine/data: the MihawkGen programs and weights as arranged there (Copyright (C) 2026 Mihawk, GPL-3.0-or-later,
+engine/licenses/MihawkGen-LICENSE.md; the sharpening program is AMD FidelityFX RCAS, engine/licenses/FidelityFX-LICENSE.txt),
+the picture guard and the display buffer routine. engine/shaders/guard.comp is
+that guard's source, changed for RKFG: other times, and two checks of fetched pixels; compile.py comes from there too. The sources of these programs are in that repository, in source/mihawk,
+source/vg, source/lsfg and source/boot3. The game's settings and fixes were found by FPS Unlocker (leomars32012-cyber),
+ViceTuner (HSgod), VI-Patch (ZiZc3), amalgam and danidomi; the rest mode signals by melon0918; the room for code and its
+use by PS Patch System (illusionyy, Apache-2.0) and Kuri; the display checks by gk-lpz-lsfg. The request for
+120 Hz output follows PS5-FGNG (https://github.com/Swordpdf/ps5-fgng, GPL-3.0-or-later); the frame limit is Criminal's patch.
+
+FSR 3.1 in the engine (engine/shaders/fsr, engine/data/fsr-programs.bin, engine/src/fsr.c): the shaders are PS5-FGNG's
+(https://github.com/Swordpdf/ps5-fgng, GPL-3.0-or-later), which ported them from ps5-mvfg (Sword), adapted there from the
+AMD FidelityFX SDK, commit 7539ae8b6568ad29ed78a753404351daf3b5cca7, MIT, Copyright (C) Advanced Micro Devices, Inc.
+(engine/licenses/FidelityFX-LICENSE.txt). up.comp and hud.comp are GPL-3.0-or-later. Changed for RKFG: comments left out, the
+frame's number read from the tags. fsr.c follows the order of passes in core/fsr3.c there. Compiled with Mesa's RADV (MIT).
+any_field.comp, any_fill.comp and any_resolve.comp (FSR 3.1's optical flow without the game's motion) were written for RKFG, GPL-3.0-or-later.
+
+LSFG 4 (tools/lsfg, engine/src/lsfg.c): nothing of Lossless Scaling (THS) is included; users convert their own copy.
+tools/lsfg/dxbc2glsl.js and the description of the pass graph in graph.json are from PS5-FGNG
+(https://github.com/Swordpdf/ps5-fgng, docs/builder), GPL-3.0-or-later. The order of passes, places in memory and compilation
+with Mesa's RADV are RKFG's.
+
+Games in general (engine/src/any.c, any_hooks.c): written for RKFG. The way in (replaced imports, a separate set of display
+buffers with the game's own attributes, submitting ahead of a small command buffer) follows Prism5 (HSgod and contributors,
+https://github.com/HSgod/Prism5, GPL-3.0-or-later) and the projects it credits.
+
+"Grand Theft Auto" belongs to Take-Two Interactive Software, Inc. No game files are included.
+
+ps5-force-120hz (https://github.com/dsancalm/ps5-force-120hz), made from
+ps-patch-system (https://github.com/illusionyy/ps-patch-system)
+Apache License 2.0
+  engine/src/refresh.c: the place in the system shell and the offset that let a
+  game use 120 Hz. The code was written anew for RKFG.

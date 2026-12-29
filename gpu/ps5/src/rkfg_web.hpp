@@ -11,22 +11,26 @@ inline const char* name(Mode m){return m==Mode::off?"off":m==Mode::fixed?"fixed"
 inline bool idleClockOK(double start,double end,double elapsed){
     return start>=0 && end>=start && elapsed>=.010 && end-start<elapsed*.75;
 }
+// Overlay readings, one bit each. The order is part of the saved profile.
+enum OvlItem{ovlFps,ovlMs,ovlMix,ovlLow,ovlCpu,ovlCpuTemp,ovlCpuClock,ovlGpuTemp,ovlGpuClock,ovlRam,ovlVram,ovlFan,ovlPower,ovlSsd,ovlCount};
+constexpr int ovlAll=(1<<ovlCount)-1,ovlBasic=1<<ovlFps|1<<ovlMs,ovlUsual=ovlAll&~(1<<ovlCpuClock); // the CPU clock never moves on a console
 struct Control{
-    double displayFps=-1;int displaySource=0,prefPending=-1,prefRequest=-1,prefResult=0;bool prefLive=false,prefEnabled=false;
-    std::string appTitle;
+    double displayFps=-1;int displaySource=0,prefRequest=-1,ovlState=0; // ovlState: 0 waiting, 1 on, -1 failed, -2 disabled, -3 game not responding
+    bool prefLive=false,prefEnabled=false;
+    std::string sys; // console readings as JSON members
+    double sysUntil=0; // the panel asked for them recently
+    int ovlCorner=1,ovlSize=0,ovlItems=ovlUsual; // corner: top left, top right, bottom left, bottom right
+    double displayMs=-1,displayLow=-1; // frame time and 1% low of a game without RKFG support
+    // Frame generation in games (framegen.hpp). fgState: 0 off, 1 on its way or paused, 2 generating, -1 a problem
+    int fgFloor=30,fgState=0,fgReal=0,fgGen=0;double fgTemp=-1;std::string fgText;
+    std::string appTitle;int gamePid=0; // the running game, 0 for none
     int detection=0; // 0 idle, 1 directory hint, 2 explicit client, 3 ambiguous, -1 unavailable
-    bool overlayFrame=false,overlayCapable=false;
     int registration=0,installErr=0,installStep=0;
     int saved=0,gameKind=0,appState=0;
     bool menu=false;
-    bool direct=false,readbackOK=false;
+    bool direct=false;
     int speed=100,path=0;
     double serviceCpu=-1;
-    std::string preview;
-    // A webes előnézet csak addig költsön GPU-időt, amíg nézik.
-    double watchUntil=0,previewTime=0;
-    unsigned previewId=0;
-    int imageSamples=0;double change=-1;
     bool online=false,stop=false,bridge=false;int aq=0,applied=0;
     int cpuSource=0; // 0: nincs mérés, 1: folyamat, 2: főszál
     double cpuMs=-1,paceMs=-1;
@@ -39,7 +43,7 @@ struct Control{
         return unsigned(std::min(remain,1./rate())*1000000.);
     }
     Mode mode=Mode::off;
-    int upscale=0,dynamic=0,low=0,mini=0;
+    int upscale=0,dynamic=0,low=0,mini=0,force120=0;
     bool amdError=false,lowActive=false;
     double waitMs=-1;
     double cpu=-1,gpu=-1,gpuMs=-1,ram=-1,peak=-1,lowFps=-1;
@@ -55,7 +59,9 @@ struct Control{
         for(unsigned i=0;i<count;i++)total+=sorted[n-i-1];
         if(total>0)lowFps=count/total;
     }
-    bool fsr=false,available=false,failed=false;
+    bool fsr=false,lsfg=false,ownLsfg=false,lsfgReady=false,lsfgFailed=false,available=false,failed=false; // ownLsfg: the user's file for it is there
+    int generator()const{return lsfg?2:fsr;}
+    void setGenerator(int n){fsr=n==1;lsfg=n==2;}
     int base=30,target=60,quality=0,work=540,automatic=720;
     int fps=0,realFps=0,genFps=0,outFps=0;
     uint64_t frames=0,generated=0,originals=0,shown=0,bytes=0;
@@ -92,8 +98,8 @@ struct Control{
         }
         ++benchFrames;last=now;
     }
-    int rate() const{return mode==Mode::off?base:mode==Mode::fixed?base*2:target;}
-    bool neural()const{return rate()>base&&!fsr&&available;}
+    int rate() const{return mode==Mode::off?base:mode==Mode::fixed||fsr?base*2:std::max(base,target);} // the app's own FSR always doubles; a game follows the target
+    bool neural()const{return rate()>base&&!fsr&&!lsfg&&available;}
     int desired()const{return quality?quality:automatic;}
     int slow=0,fast=0;
     void resetMeter(){ms=-1;slow=fast=0;}
