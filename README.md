@@ -130,16 +130,3 @@ The full list is in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 RKFG is free software under the [GNU GPL, version 3 or later](LICENSE). Parts from other projects keep their own licences. If you share a build, share its source code too.
 
 RKFG is not affiliated with or endorsed by Sony Interactive Entertainment, Rockstar Games or AMD. It contains no game files.
-
-## Magyarul
-
-Az RKFG PS5-ös homebrew-projekt: FPS-t és konzolmérést mutat a játékok fölött, webes vezérlőpultot ad, és van egy saját tesztappja MihawkGen és FSR 3.1 képkocka-generálással.
-
-1. Töltsd le az `RKFG-0.7.1.elf` fájlt, és zárd be az RKFG Testet.
-2. Küldd el a konzol payload-betöltőjének.
-3. Nyisd meg böngészőben: `http://<PS5 IP>:8765`.
-4. Az overlay a **Dashboard → Overlay** kapcsolóval vagy játék közben három gyors touchpad-kattintással indul.
-
-A GTA VI-hoz a weben vagy az appban válaszd a **Frame Gen → MihawkGen** vagy **FSR 3.1** gombot, várd meg a **Ready** feliratot, és indítsd a játékot. Alap PS5 és a játék 01.002.001-es verziója kell hozzá. Betöltés után magától bekapcsol. Csak offline, történetmódban használd.
-
-Ha baj van, a `/data/rkfg/disable` fájl létrehozása mindent letilt.
