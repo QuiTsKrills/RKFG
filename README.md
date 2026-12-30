@@ -1,8 +1,6 @@
 # RKFG
 
-Frame generation, an in-game overlay and a web dashboard for PS5 homebrew.
-
-[Magyar leírás](#magyarul)
+Universal Frame generation, an in-game overlay and a web dashboard for PS5 homebrew.
 
 > **Experimental.** RKFG is for consoles that already run homebrew. It changes ShellUI while a game is running and, if you switch frame generation on, GTA VI's code and memory. Use it offline, in story mode, at your own risk.
 
