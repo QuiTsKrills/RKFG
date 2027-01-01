@@ -5,11 +5,7 @@
 Nothing in it is made for a single game: RKFG works from the finished pictures, and finds out by itself how each game uses its display and its memory.
 
 > **Experimental.** RKFG is for consoles that already run homebrew. It changes ShellUI while a game is running and, if you switch frame generation on, the code and memory of the game that runs. Use it offline, in story mode, at your own risk.
-
-![Dashboard](docs/dashboard.png)
-
-*Dashboard with sample data.*
-
+> 
 ## What it does
 
 | Part | What it gives you | Status |
