@@ -7,10 +7,31 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 1) uniform sampler2D pictureOld;
 layout(set = 0, binding = 2) uniform sampler2D pictureNew;
 layout(set = 0, binding = 3) uniform sampler2D field;
-layout(set = 0, binding = 4, rgba8) uniform writeonly image2D outImg;
+layout(set = 0, binding = 4) uniform sampler2D signs;
+layout(set = 0, binding = 5, rgba8) uniform writeonly image2D outImg;
 vec3 older(vec2 p) { return textureLod(pictureOld, p, 0.0).rgb; }
 vec3 newer(vec2 p) { return textureLod(pictureNew, p, 0.0).rgb; }
 float differ(vec3 a, vec3 b) { return dot(abs(a - b), vec3(0.3, 0.55, 0.15)); }
+#define SIGN 0.75 // seen four times in a row
+// A sign is here in both pictures: the same colour, also beside, where chance would not have it again
+bool sign_near(vec2 p)
+{
+    const vec4 s = textureGather(signs, p, 0);
+    return max(max(s.x, s.y), max(s.z, s.w)) > SIGN;
+}
+bool stands(vec2 p)
+{
+    const ivec2 hi = ivec2(pc.w, pc.h) - 1, c = clamp(ivec2(p * vec2(pc.w, pc.h)), ivec2(0), hi);
+    if (sign_near(p)) return true;
+    if (differ(texelFetch(pictureOld, c, 0).rgb, texelFetch(pictureNew, c, 0).rgb) > 0.003) return false;
+    int n = 0;
+    for (int i = 0; i < 4; ++i)
+    {
+        const ivec2 q = clamp(c + ivec2(i < 2 ? i * 2 - 1 : 0, i < 2 ? 0 : i * 2 - 5), ivec2(0), hi);
+        n += differ(texelFetch(pictureOld, q, 0).rgb, texelFetch(pictureNew, q, 0).rgb) < 0.003 ? 1 : 0;
+    }
+    return n >= 2;
+}
 void main()
 {
     const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
@@ -19,10 +40,12 @@ void main()
     const vec2 inv = 1.0 / vec2(pc.w, pc.h), at = (vec2(o) + 0.5) * inv;
     const vec4 a0 = texelFetch(pictureOld, o, 0), b0 = texelFetch(pictureNew, o, 0);
     // text and signs that stay in place are the same in both, to the last bit; one such pixel may be chance, several are not
-    if (differ(a0.rgb, b0.rgb) < 0.002)
+    int same = 0;
+    const float changed = differ(a0.rgb, b0.rgb);
+    if (changed < 0.12 && sign_near(at) && (changed < 0.05 || textureLod(signs, at, 0.0).x > SIGN)) { imageStore(outImg, o, vec4(mix(a0.rgb, b0.rgb, pc.t), b0.a)); return; }
+    if (changed < 0.002)
     {
         const ivec2 hi = ivec2(pc.w, pc.h) - 1;
-        int same = 0;
         for (int i = 0; i < 8; ++i)
         {
             const ivec2 q = clamp(o + ivec2(i < 3 ? -1 : i < 5 ? 0 : 1, i < 3 ? i - 1 : i < 5 ? (i - 3) * 2 - 1 : i - 6), ivec2(0), hi);
@@ -34,28 +57,59 @@ void main()
     const vec2 cell = at * cells - 0.5;
     const ivec2 base = ivec2(floor(cell));
     const vec2 part = cell - vec2(base);
-    vec2 best = vec2(0.0);
-    float least = 1e9, only = 0.0;
+    vec4 around[4];
     for (int i = 0; i < 4; ++i)
+        around[i] = texelFetch(field, clamp(base + ivec2(i & 1, i >> 1), ivec2(0), ivec2(cells) - 1), 0);
+    const vec2 spread = max(max(abs(around[1].xy - around[0].xy), abs(around[2].xy - around[0].xy)), abs(around[3].xy - around[0].xy)) * vec2(pc.w, pc.h);
+    // mostly all four are nearly the same and nothing has to be picked
+    const bool one = max(spread.x, spread.y) < 2.0 && around[0].w == around[1].w && around[0].w == around[2].w && around[0].w == around[3].w;
+    vec2 best = mix(mix(around[0].xy, around[1].xy, part.x), mix(around[2].xy, around[3].xy, part.x), part.y);
+    float least = 1e9, only = around[0].w;
+    for (int i = 0; i < 4 && !one; ++i)
     {
         const ivec2 c = ivec2(i & 1, i >> 1);
-        const vec4 f = texelFetch(field, clamp(base + c, ivec2(0), ivec2(cells) - 1), 0);
+        const vec4 f = around[i];
         const vec2 w2 = mix(1.0 - part, part, vec2(c));
-        float e = 0.0;
-        for (int k = 0; k < 5; ++k)
+        float share = w2.x * w2.y;
+        bool had = false;
+        for (int j = 0; j < 4; ++j)
         {
-            const vec2 q = at + inv * 1.5 * (k == 0 ? vec2(0.0) : k == 1 ? vec2(1.0) : k == 2 ? vec2(-1.0) : k == 3 ? vec2(1.0, -1.0) : vec2(-1.0, 1.0));
+            const vec2 e = abs(around[j].xy - f.xy) * vec2(pc.w, pc.h);
+            if (j == i || max(e.x, e.y) > 1.0 || around[j].w != f.w) continue;
+            had = had || j < i;
+            const vec2 w3 = mix(1.0 - part, part, vec2(j & 1, j >> 1));
+            share += w3.x * w3.y;
+        }
+        if (had) continue; // two motions meet here: each is tried once
+        float e = 0.0;
+        for (int k = 0; k < 3; ++k)
+        {
+            const vec2 q = at + inv * 1.7 * (k == 0 ? vec2(0.0, -1.0) : k == 1 ? vec2(0.87, 0.5) : vec2(-0.87, 0.5));
             e += differ(newer(q - f.xy * (1.0 - pc.t)), older(q + f.xy * pc.t));
         }
-        e = e * 0.2 + 0.02 * (1.0 - w2.x * w2.y) + 0.0002 * f.z;
+        e = e / 3.0 + 0.02 * (1.0 - share) + 0.0002 * f.z;
         if (e < least) { least = e; best = f.xy; only = f.w; }
     }
     const vec2 pn = at - best * (1.0 - pc.t), po = at + best * pc.t;
     const vec3 n = newer(pn), p = older(po);
     const float off = differ(n, p);
-    float w = pc.t; // the new one's share
+    // Thin letters over something that moves: this is a part of one, or what belongs here would be taken from where one stands.
+    if (off > 0.02 && same >= 2) { imageStore(outImg, o, b0); return; }
     const bool in_n = all(greaterThanEqual(pn, vec2(0.0))) && all(lessThanEqual(pn, vec2(1.0)));
     const bool in_o = all(greaterThanEqual(po, vec2(0.0))) && all(lessThanEqual(po, vec2(1.0)));
+    const vec2 far = abs(best) * vec2(pc.w, pc.h);
+    if (max(far.x, far.y) > 2.0)
+    {
+        const bool sign_n = stands(pn), sign_o = stands(po);
+        if (sign_n || sign_o)
+        {
+            if ((sign_n || !in_n) && (sign_o || !in_o) && (sign_near(pn) || sign_near(po))) { imageStore(outImg, o, b0); return; }
+            // where something plain moves over itself, all of this is the same colour anyway
+            if (!(sign_n && sign_o)) { imageStore(outImg, o, vec4(sign_n ? p : n, b0.a)); return; }
+            if (off < 0.02 && same < 2 && differ(n, b0.rgb) > 0.1 && differ(n, a0.rgb) > 0.1) { imageStore(outImg, o, pc.t < 0.5 ? vec4(a0.rgb, b0.a) : b0); return; }
+        }
+    }
+    float w = pc.t; // the new one's share
     if (in_n != in_o)
         w = in_n ? 1.0 : 0.0;
     else if (off > 0.02)
@@ -70,6 +124,28 @@ void main()
         }
         if (only > 0.5)
         w = mix(pc.t, only < 1.5 ? 1.0 : 0.0, smoothstep(0.02, 0.06, off));
+        else // two different things: the one nearer in time, not a mixture
+        w = mix(pc.t, pc.t < 0.5 ? 0.0 : 1.0, 0.6 * pc.guard * smoothstep(0.1, 0.25, off));
     }
-    imageStore(outImg, o, vec4(mix(p, n, w), b0.a));
+    vec3 color = mix(p, n, w);
+    const float travel = length(best * vec2(pc.w, pc.h));
+    if (pc.blur > 0.0 && travel * pc.blur > 2.0)
+    {
+        // along the motion, from the picture that shows more of this place; only over what moves alike, and not over signs
+        const bool by_new = w > 0.5;
+        const vec2 span = best * min(pc.blur, 160.0 / travel), from = by_new ? -best * (1.0 - pc.t) : best * pc.t;
+        const int count = int(clamp(ceil(length(span * vec2(pc.w, pc.h)) / 5.0), 2.0, 8.0));
+        const float start = fract(52.9829189 * fract(dot(vec2(o), vec2(0.06711056, 0.00583715))));
+        float whole = 1.0;
+        for (int i = 0; i < count; ++i)
+        {
+            const vec2 q = at + span * ((float(i) + start) / float(count) - 0.5), from_q = q + from;
+            const vec2 other = texelFetch(field, clamp(ivec2(q * cells), ivec2(0), ivec2(cells) - 1), 0).xy;
+            if (length((other - best) * vec2(pc.w, pc.h)) > 3.0 + 0.25 * travel || any(notEqual(clamp(from_q, 0.0, 1.0), from_q)) || textureLod(signs, from_q, 0.0).x > SIGN) continue;
+            color += by_new ? newer(from_q) : older(from_q);
+            whole += 1.0;
+        }
+        color /= whole;
+    }
+    imageStore(outImg, o, vec4(color, b0.a));
 }

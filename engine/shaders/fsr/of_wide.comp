@@ -1,0 +1,55 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later. RKFG: frame interpolation from finished pictures only.
+// The first search, in the smallest picture: wherever a fast turn of the camera may have taken a block.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+#include "fsr3_block.glsl"
+layout(set = 0, binding = 1) uniform sampler2D lumaNew;
+layout(set = 0, binding = 2) uniform sampler2D lumaOld;
+layout(set = 0, binding = 3, rg16f) uniform writeonly image2D outFlow;
+const int WIDE = 37, HIGH = 17, SIDE = 10; // places looked at: 18 to each side, 8 up and down; the block with a rim
+shared uint least[64];
+// the block and all it may be compared with, read once for all places; below 0 is outside of the picture
+const int ACROSS = SIDE + WIDE - 1, DOWN = SIDE + HIGH - 1;
+shared float here[SIDE * SIDE], there[ACROSS * DOWN];
+float inside(sampler2D from, ivec2 p, ivec2 size) { return all(greaterThanEqual(p, ivec2(0))) && all(lessThan(p, size)) ? texelFetch(from, p, 0).x : -1.0; }
+void main()
+{
+    const uint me = gl_LocalInvocationID.x;
+    const ivec2 block = ivec2(gl_WorkGroupID.xy), size = textureSize(lumaNew, 0), corner = block * 8 - (SIDE - 8) / 2;
+    for (int i = int(me); i < ACROSS * DOWN; i += 64)
+    {
+        if (i < SIDE * SIDE) here[i] = inside(lumaNew, corner + ivec2(i % SIDE, i / SIDE), size);
+        there[i] = inside(lumaOld, corner + ivec2(i % ACROSS - WIDE / 2, i / ACROSS - HIGH / 2), size);
+    }
+    barrier();
+    uint best = 0xffffffffu;
+    for (int n = int(me); n < WIDE * HIGH; n += 64)
+    {
+        const ivec2 v = ivec2(n % WIDE - WIDE / 2, n / WIDE - HIGH / 2);
+        float sum = 0.0, seen = 0.0;
+        for (int i = 0; i < SIDE * SIDE; ++i)
+        {
+            const float x = here[i], y = there[(i / SIDE + n / WIDE) * ACROSS + i % SIDE + n % WIDE];
+            const bool in_both = min(x, y) >= 0.0;
+            sum += in_both ? abs(x - y) : 0.0;
+            seen += in_both ? 1.0 : 0.0;
+        }
+        if (seen < float(SIDE * SIDE) * 0.4) continue;
+        // a little for the way: what looks the same everywhere stays; and for what is out of the picture
+        const float cost = sum / seen * 255.0 + 0.02 * length(vec2(v)) + 0.5 * (1.0 - seen / float(SIDE * SIDE));
+        best = min(best, uint(min(cost, 255.0) * 4096.0) << 11 | uint(n));
+    }
+    least[me] = best;
+    barrier();
+    for (uint half_ = 32u; half_ > 0u; half_ >>= 1)
+    {
+        if (me < half_) least[me] = min(least[me], least[me + half_]);
+        barrier();
+    }
+    if (me == 0u && block.x < int(pc.w) && block.y < int(pc.h))
+    {
+        const int n = int(least[0] & 2047u);
+        imageStore(outFlow, block, vec4(least[0] == 0xffffffffu ? vec2(0.0) : vec2(n % WIDE - WIDE / 2, n / WIDE - HIGH / 2), 0.0, 0.0));
+    }
+}

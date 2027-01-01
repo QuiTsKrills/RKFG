@@ -30,29 +30,29 @@ def said(line,limit=3):
 a,port=run()
 try:
     s=ask();assert (s['engine'],s['fgText'],s['fgState'])==('off','',0) and not got and os.listdir(F) in(['switch'],[]),os.listdir(F)
-    ask('/engine/neural','POST');expect('loader not running',-1);said('1 55 49 3 60 0 0')
-    ask('/engine/off','POST');expect('',0);said('0 55 49 3 60 0 0');srv.listen(2);threading.Thread(target=loader,daemon=True).start()
+    ask('/engine/neural','POST');expect('loader not running',-1);said('1 0 3 2 0 0 0 50 0')
+    ask('/engine/off','POST');expect('',0);said('0 0 3 2 0 0 0 50 0');srv.listen(2);threading.Thread(target=loader,daemon=True).start()
     ask('/engine/neural','POST');expect('Starting',1);time.sleep(.5);assert got==[b'engine'],got
     engine(1);expect('Ready',1)
-    ask('/quality/1440','POST');said('1 60 49 3 60 0 0');ask('/quality/1080','POST');ask('/cut/1','POST');said('1 50 17 3 60 0 0');ask('/guard/60','POST');said('1 50 23 3 60 0 0');ask('/cut/0','POST');ask('/quality/0','POST');ask('/low/1','POST');ask('/upscale/3','POST');said('1 55 23 2 60 0 0');ask('/upscale/0','POST')
+    ask('/blur/2','POST');said('1 0 3 2 0 0 0 50 2');ask('/blur/0','POST');ask('/quality/720','POST');said('1 33 3 2 0 0 0 50 0');ask('/quality/1080','POST');said('1 50 3 2 0 0 0 50 0');ask('/guard/60','POST');said('1 50 3 2 0 0 0 60 0');ask('/guard/50','POST');ask('/quality/0','POST');ask('/low/1','POST');ask('/upscale/3','POST');said('1 0 2 2 0 0 0 50 0');ask('/upscale/0','POST')
     engine(2);expect('Loading',1);engine(3);expect('Loading',1);engine(3,why='The game renders "high"');expect('The game renders  high',-1)
     engine(4,300,299);s=expect('On',2);assert (s['fgReal'],s['fgGen'])==(30,30)
-    ask('/quality/1440','POST');expect('restart the game',2);ask('/quality/0','POST');time.sleep(.6);assert ask()['fgText']=='On'
-    ask('/mode/adaptive','POST');ask('/target/120','POST');said('1 55 23 2 120 0 2');expect('restart the game for 120',2);ask('/target/90','POST');said('1 55 23 2 90 0 2');expect('On',2);ask('/target/47','POST');said('1 55 23 2 47 0 2');assert ask()['floor']==30;engine(4,600,300,floor=60);time.sleep(1.2);assert ask()['floor']==60;engine(4,300,299);time.sleep(1.2);assert ask()['fgText']=='On';ask('/mode/fixed','POST');said('1 55 23 2 60 0 0')
+    ask('/quality/1080','POST');expect('restart the game',2);ask('/quality/0','POST');time.sleep(.6);assert ask()['fgText']=='On'
+    ask('/target/120','POST');said('1 0 2 4 0 0 0 50 0');ask('/target/90','POST');said('1 0 2 3 0 0 0 50 0');ask('/mode/adaptive','POST');said('1 0 2 3 90 0 0 50 0');ask('/target/120','POST');said('1 0 2 4 120 0 0 50 0');expect('On',2);ask('/target/60','POST');said('1 0 2 2 60 0 0 50 0');ask('/mode/fixed','POST');said('1 0 2 2 0 0 0 50 0');expect('On',2)
     engine(5);expect('Paused',1);engine(6,user=0);expect('Off in game',1);engine(4,300,300);expect('On',2)
-    ask('/engine/fsr','POST');said('1 55 23 2 60 1 0');expect('On',2);ask('/engine/neural','POST');said('1 55 23 2 60 0 0');expect('On',2)
+    ask('/engine/fsr','POST');said('1 0 2 2 0 1 0 50 0');expect('On',2);ask('/engine/neural','POST');said('1 0 2 2 0 0 0 50 0');expect('On',2)
     assert ask('/status')['ownLsfg']==0;os.makedirs(d+'/rkfg-state/lsfg',exist_ok=True);L=d+'/rkfg-state/lsfg/lsfg4.bin';open(L,'w').close();time.sleep(1.2);assert ask('/status')['ownLsfg']==1
-    ask('/engine/lsfg','POST');said('1 55 23 2 60 2 0');expect('On',2);assert ask('/status')['engine']=='lsfg';os.unlink(L);expect('LSFG file missing',-1);open(L,'w').close();expect('On',2)
-    ask('/engine/fsr','POST');said('1 55 23 2 60 1 0');ask('/engine/neural','POST');said('1 55 23 2 60 0 0');expect('On',2)
-    engine(10);expect('turn on Force 120 Hz',1);ask('/force120/1','POST');expect('stays at 60 Hz',1);said('1 55 23 2 60 0 1');ask('/force120/0','POST');engine(4,300,300);expect('On',2);
+    ask('/engine/lsfg','POST');said('1 0 2 2 0 2 0 50 0');expect('On',2);assert ask('/status')['engine']=='lsfg';os.unlink(L);expect('LSFG file missing',-1);open(L,'w').close();expect('On',2)
+    ask('/engine/fsr','POST');said('1 0 2 2 0 1 0 50 0');ask('/engine/neural','POST');said('1 0 2 2 0 0 0 50 0');expect('On',2)
+    engine(10,why='Restart the game for 120 Hz');expect('for 120 Hz',1);engine(10);expect('turn on Force 120 Hz',1);ask('/force120/1','POST');expect('stays at 60 Hz',1);said('1 0 2 2 0 0 1 50 0');ask('/force120/0','POST');engine(4,300,300);expect('On',2);
     engine(9);time.sleep(4);assert got==[b'engine']*2,got # the next one is on its way
-    engine(1);expect('Ready',1);engine(4,300,300);expect('On',2);engine(9);expect('crashed twice',-1);said('0 55 23 2 60 0 0');n=len(got)
+    engine(1);expect('Ready',1);engine(4,300,300);expect('On',2);engine(9);expect('crashed twice',-1);said('0 0 2 2 0 0 0 50 0');n=len(got)
     ask('/engine/off','POST');expect('',0);ask('/engine/neural','POST');expect('Starting',1);time.sleep(3);assert len(got)==n+1
     engine(8);expect('Restart the game',1);engine(7,why='Only game version 01.002.001 is supported');expect('Only game version',-1)
-    engine(1);open(d+'/rkfg-state/disable','w').close();expect('Disabled',-1);said('0 55 23 2 60 0 0');os.remove(d+'/rkfg-state/disable');expect('Ready',1)
+    engine(1);open(d+'/rkfg-state/disable','w').close();expect('Disabled',-1);said('0 0 2 2 0 0 0 50 0');os.remove(d+'/rkfg-state/disable');expect('Ready',1)
     engine(4,300,300,pid=4000000);expect('Starting',1) # its process is gone
-    engine(1);time.sleep(1);n=len(got);a.terminate();a.wait(6);said('0 55 23 2 60 0 0')
-    a,port=run();expect('Ready',1);said('1 55 23 2 60 0 0');assert len(got)==n # the setting is kept, a waiting engine is not doubled
+    engine(1);time.sleep(1);n=len(got);a.terminate();a.wait(6);said('0 0 2 2 0 0 0 50 0')
+    a,port=run();expect('Ready',1);said('1 0 2 2 0 0 0 50 0');assert len(got)==n # the setting is kept, a waiting engine is not doubled
     # switched off, the display still counts 60: every frame is shown twice
     os.makedirs(d+'/rkfg-state/prefbar')
     def shows(want):

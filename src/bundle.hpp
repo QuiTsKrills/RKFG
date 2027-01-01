@@ -70,7 +70,6 @@ struct Bundle{
     // Rövid szeletekben dolgozunk, hogy a webes panel végig válaszoljon.
     void tick(rkfg::Control& c){
         if(c.appState!=2)return;
-        c.installStep=2+i;
         if(i==sizeof(assets)/sizeof(assets[0])){
             if(verify){c.appState=1;return;}
             // Csak a már teljes új csomag kerül a figyelt könyvtárba.

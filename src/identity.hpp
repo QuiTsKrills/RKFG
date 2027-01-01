@@ -1,6 +1,6 @@
 #pragma once
 #include "rkfg_web.hpp"
-#include "overlay/overlay.hpp"
+#include "overlay/include/overlay.hpp"
 #include <dirent.h>
 #include <cstring>
 namespace rkfg {
@@ -19,13 +19,13 @@ public:
         next=now+1;
 #ifdef VK_EXAMPLE_PS5
         int pid=-1;std::string title;
-        if(!overlay::running(pid,title)){c.detection=-1;return;} // no answer: what was known stays
-        c.gamePid=pid>0?pid:0;c.appTitle=pid>0&&validTitle(title)?title:"";c.detection=!c.appTitle.empty();
+        if(!overlay::running(pid,title))return; // no answer: what was known stays
+        c.gamePid=pid>0?pid:0;c.appTitle=pid>0&&validTitle(title)?title:"";
 #else
         const char* path="rkfg-state/titles";
         // Directory names are hints only. Never open another application's files.
         DIR* dir=opendir(path);
-        c.appTitle.clear();c.detection=dir?0:-1;
+        c.appTitle.clear();int found=0;
         if(!dir)return;
         while(auto* item=readdir(dir)){
             std::string name=item->d_name;
@@ -33,10 +33,10 @@ public:
             if(name.find_first_not_of("0123456789",10)!=std::string::npos)continue;
             auto id=name.substr(0,9);
             if(!validTitle(id)||(id.compare(0,4,"PPSA")&&id.compare(0,4,"CUSA")))continue;
-            if(!c.appTitle.empty()&&c.appTitle!=id){c.appTitle.clear();c.detection=3;break;}
-            c.appTitle=id;c.detection=1;
+            if(!c.appTitle.empty()&&c.appTitle!=id){c.appTitle.clear();found=2;break;}
+            c.appTitle=id;found=1;
         }
-        closedir(dir);c.gamePid=c.detection==1?int(std::hash<std::string>{}(c.appTitle)>>34):c.detection==3?c.gamePid:0;
+        closedir(dir);c.gamePid=found==1?int(std::hash<std::string>{}(c.appTitle)>>34):found==2?c.gamePid:0;
 #endif
     }
 };

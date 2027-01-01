@@ -98,14 +98,14 @@ std::string Web::reply(const Control& s,Control& change){
     if(request=="POST /stop HTTP/1.1"&&!s.direct)change.stop=true;
     else if(s.bench==1&&request!="GET /status HTTP/1.1")return response("409 Conflict","{}");
     else if(int n=number("sharp");n>=0&&n<=100)change.sharp=n;
-    else if(int n=number("guard");n>=0&&n<=100)change.guard=n;
-    else if(int n=number("cut");n==0||n==1)change.cut=n;
+    else if(int n=number("guard");n>=0&&n<=100)change.setGuard(n);
     else if(int n=number("upscale");n>=0&&n<=3){change.upscale=n;change.aq=0;change.amdError=false;}
     else if(int n=number("aq");n==0||n==1){change.aq=n;if(n&&!s.upscale)change.upscale=1;}
     else if(int n=number("dynamic");n==0||n==1)change.dynamic=n;
     else if(int n=number("low");n==0||n==1)change.low=n;
+    else if(int n=number("blur");n>=0&&n<=3)change.blur=n;
     else if(int n=number("force120");n==0||n==1)change.force120=n;
-    else if(int n=number("prefEnabled");(n==0||n==1))change.prefRequest=n;
+    else if(int n=number("ovlOn");(n==0||n==1))change.ovlRequest=n;
     else if(int n=number("ovlCorner");n>=0&&n<=3)change.ovlCorner=n;
     else if(int n=number("ovlSize");n>=0&&n<=2)change.ovlSize=n;
     else if(int n=number("ovlShow");n>=0&&n<ovlCount)change.ovlItems|=1<<n;
@@ -117,57 +117,23 @@ std::string Web::reply(const Control& s,Control& change){
     else if(request=="POST /engine/fsr HTTP/1.1"){change.setGenerator(1);if(old==Mode::off)change.mode=Mode::fixed;change.amdError=false;}
     else if(request=="POST /engine/neural HTTP/1.1"&&s.available){change.setGenerator(0);if(old==Mode::off)change.mode=Mode::fixed;}
     else if(request=="POST /engine/lsfg HTTP/1.1"&&s.ownLsfg){change.setGenerator(2);if(old==Mode::off)change.mode=Mode::fixed;}
-    else if(int n=number("target");n>=30&&n<=120)change.target=n;
+    else if(int n=number("target");n==60||n==90||n==120)change.target=n;
     else if(request=="POST /quality/0 HTTP/1.1"){change.quality=0;change.autoStart();change.failed=false;}
     else if(request=="POST /quality/540 HTTP/1.1"){change.quality=540;change.failed=false;}
     else if(request=="POST /quality/720 HTTP/1.1"){change.quality=720;change.failed=false;}
     else if(request=="POST /quality/900 HTTP/1.1"){change.quality=900;change.failed=false;}
     else if(request=="POST /quality/1080 HTTP/1.1"){change.quality=1080;change.failed=false;}
-    else if(request=="POST /quality/1440 HTTP/1.1"){change.quality=1440;change.failed=false;}
     else if(request!="GET /status HTTP/1.1")return response("404 Not Found","{}");
     if(old!=s.mode||base!=s.base||goal!=s.target||generator!=s.generator())change.resetMeter();
-    using std::to_string;
-    return response("200 OK",std::string(R"({"mode":")")+name(s.mode)+
-        R"(","saved":)"+to_string(s.saved)+R"(,"menu":)"+to_string(s.menu)+R"(,"appState":)"+to_string(s.appState)+R"(,"gameKind":)"+to_string(s.gameKind)+
-        R"(,"appTitle":")"+s.appTitle+R"(","detection":)"+to_string(s.detection)+
-        R"(,"displayFps":)"+to_string(s.displayFps)+R"(,"displaySource":)"+to_string(s.displaySource)+
-        R"(,"prefLive":)"+to_string(s.prefLive)+R"(,"prefEnabled":)"+to_string(s.prefEnabled)+R"(,"ovlState":)"+to_string(s.ovlState)+R"(,"ovlCorner":)"+to_string(s.ovlCorner)+R"(,"ovlSize":)"+to_string(s.ovlSize)+R"(,"ovlItems":)"+to_string(s.ovlItems)+R"(,"displayMs":)"+to_string(s.displayMs)+R"(,"displayLow":)"+to_string(s.displayLow)+
-        R"(,"fgState":)"+to_string(s.fgState)+R"(,"fgReal":)"+to_string(s.fgReal)+R"(,"fgGen":)"+to_string(s.fgGen)+R"(,"fgText":")"+s.fgText+R"(")"
-        R"(,"registration":)"+to_string(s.registration)+R"(,"installErr":)"+to_string(s.installErr)+R"(,"installStep":)"+to_string(s.installStep)+
-        R"(,"engine":")"+(s.mode==Mode::off?"off":s.lsfg?"lsfg":s.fsr?"fsr":"neural")+R"(","base":)"+to_string(s.base)+
-        R"(,"ownLsfg":)"+to_string(s.ownLsfg)+R"(,"available":)"+to_string(s.available)+R"(,"target":)"+to_string(s.target)+R"(,"floor":)"+to_string(s.fgFloor)+
-        R"(,"quality":)"+to_string(s.quality)+R"(,"work":)"+to_string(s.work)+
-        R"(,"ms":)"+to_string(s.ms)+R"(,"mib":)"+to_string(s.bytes/1048576)+
-        R"(,"source":)"+to_string(s.realFps)+R"(,"gen":)"+to_string(s.genFps)+
-        R"(,"out":)"+to_string(s.outFps)+R"(,"rate":)"+to_string(s.rate())+
-        R"(,"direct":)"+to_string(s.direct)+
-        R"(,"serviceCpu":)"+to_string(s.serviceCpu)+
-        R"(,"sys":{)"+s.sys+"}"+
-        R"(,"bridge":)"+to_string(s.bridge)+R"(,"online":)"+to_string(s.online)+R"(,"aq":)"+to_string(s.aq)+R"(,"applied":)"+to_string(s.applied)+
-        R"(,"upscale":)"+to_string(s.upscale)+
-        R"(,"dynamic":)"+to_string(s.dynamic)+
-        R"(,"low":)"+to_string(s.low)+R"(,"force120":)"+to_string(s.force120)+
-        R"(,"mini":)"+to_string(s.mini)+
-        R"(,"amdError":)"+to_string(s.amdError)+
-        R"(,"cpuSource":)"+to_string(s.cpuSource)+
-        R"(,"cpuMs":)"+to_string(s.cpuMs)+
-        R"(,"paceMs":)"+to_string(s.paceMs)+
-        R"(,"submit":)"+to_string(s.fps)+
-        R"(,"cpu":)"+to_string(s.cpu)+
-        R"(,"gpuBudget":)"+to_string(s.gpu)+
-        R"(,"gpuMs":)"+to_string(s.gpuMs)+
-        R"(,"ram":)"+to_string(s.ram)+
-        R"(,"peak":)"+to_string(s.peak)+
-        R"(,"lowActive":)"+to_string(s.lowActive)+
-        R"(,"waitMs":)"+to_string(s.waitMs)+
-        R"(,"lowFps":)"+to_string(s.lowFps)+
-        R"(,"sharp":)"+to_string(s.sharp)+
-        R"(,"guard":)"+to_string(s.guard)+
-        R"(,"cut":)"+to_string(s.cut)+R"(,"bench":)"+to_string(s.bench)+
-        R"(,"left":)"+to_string(s.left)+R"(,"avg":)"+to_string(s.benchFps)+
-        R"(,"gpu":)"+to_string(s.gpuSamples?s.benchMs:-1)+R"(,"jitter":)"+to_string(s.jitter)+
-        R"(,"worst":)"+to_string(s.worst)+
-        R"(,"failed":)"+to_string(s.failed)+"}");
+    const std::pair<const char*,double> numbers[]={{"saved",s.saved},{"appState",s.appState},{"direct",s.direct},{"online",s.online},{"bench",s.bench},
+        {"source",s.realFps},{"gen",s.genFps},{"out",s.outFps},{"lowFps",s.lowFps},{"displayFps",s.displayFps},{"displayMs",s.displayMs},{"displayLow",s.displayLow},
+        {"otherOverlay",s.otherOverlay},{"ovlOn",s.ovlOn},{"ovlState",s.ovlState},{"ovlCorner",s.ovlCorner},{"ovlSize",s.ovlSize},{"ovlItems",s.ovlItems},
+        {"fgState",s.fgState},{"fgReal",s.fgReal},{"fgGen",s.fgGen},{"ownLsfg",s.ownLsfg},{"available",s.available},{"target",s.target},{"low",s.low},{"force120",s.force120},
+        {"guard",s.guard},{"quality",s.quality},{"blur",s.blur},{"upscale",s.upscale},{"aq",s.aq},{"sharp",s.sharp},{"dynamic",s.dynamic}};
+    std::string body=std::string(R"({"mode":")")+name(s.mode)+R"(","engine":")"+(s.mode==Mode::off?"off":s.lsfg?"lsfg":s.fsr?"fsr":"neural")+
+        R"(","appTitle":")"+s.appTitle+R"(","fgText":")"+s.fgText+R"(","sys":{)"+s.sys+"}";
+    for(const auto& [key,value]:numbers){char b[64];snprintf(b,sizeof b,",\"%s\":%.9g",key,value);body+=b;}
+    return response("200 OK",body+"}");
 }
 // Képenként egy rövid, nem blokkoló lépés. Egy lassú böngésző nem fogja meg a renderelést.
 void Web::tick(Control& s,double now){

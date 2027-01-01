@@ -3,26 +3,21 @@
 #pragma once
 #include <stdint.h>
 struct fsr_program { uint32_t offset, rsrc1, rsrc2, x, y, z, push; char kind[12]; };
-enum { P_LUMA, P_DOWN, P_SEARCH, P_SCALE, P_OF_CLEAR, P_OF_SCATTER, P_OF_RESOLVE, P_PREP, P_SKEYS, P_SWRITE, P_DOWN4, P_RESOLVE, P_CLEAR, P_UP, P_HUD0, P_HUD1, P_ANY_FIELD, P_ANY_FILL, P_ANY_RESOLVE };
+enum { P_LUMA, P_DOWN, P_SEARCH, P_SCALE, P_ANY_FIELD, P_ANY_FILL, P_ANY_RESOLVE, P_ANY_FIELD_NET, P_ANY_FIELD_FLOWS, P_ANY_COPY, P_WIDE, P_ANY_SIGNS, P_ANY_LARGE, P_ANY_USED };
 static const struct fsr_program FSR_PROGRAMS[] = {
     {0x0, 0x602c0001, 0x986, 8, 8, 1, 0, "USI"}, /* luma, 760 bytes */
     {0x300, 0x602c0001, 0x986, 8, 8, 1, 0, "USI"}, /* down, 392 bytes */
-    {0x500, 0x602c0007, 0x20186, 64, 1, 1, 0, "USSSIB"}, /* search, 3556 bytes */
-    {0x1300, 0x602c0007, 0x11186, 4, 4, 4, 0, "USSSIB"}, /* scale, 2008 bytes */
-    {0x1b00, 0x602c0001, 0x986, 8, 8, 1, 0, "USBII"}, /* of_clear, 244 bytes */
-    {0x1c00, 0x602c0005, 0x986, 8, 8, 1, 0, "USSSBI"}, /* of_scatter, 2380 bytes */
-    {0x2600, 0x602c0001, 0x986, 8, 8, 1, 0, "USBII"}, /* of_resolve, 1064 bytes */
-    {0x2b00, 0x602c0003, 0x8d86, 8, 8, 1, 0, "USSIIIBB"}, /* prep, 2624 bytes */
-    {0x3600, 0x602c0001, 0x986, 8, 8, 1, 0, "USB"}, /* skeys, 876 bytes */
-    {0x3a00, 0x602c0001, 0x986, 8, 8, 1, 0, "USBII"}, /* swrite, 1196 bytes */
-    {0x3f00, 0x602c0003, 0x18986, 8, 8, 1, 0, "BSIIII"}, /* down4, 2036 bytes */
-    {0x4700, 0x602c000b, 0x986, 8, 8, 1, 0, "USSSSSSBIB"}, /* resolve, 52848 bytes */
-    {0x11600, 0x602c0001, 0x986, 8, 8, 1, 0, "USSIIIBB"}, /* clear, 232 bytes */
-    {0x11700, 0x602c0003, 0x986, 8, 8, 1, 0, "UII"}, /* up, 1320 bytes */
-    {0x11d00, 0x602c0003, 0x986, 8, 8, 1, 0, "USSBB"}, /* hud0, 28356 bytes */
-    {0x18c00, 0x602c0007, 0x986, 8, 8, 1, 0, "USSB"}, /* hud1, 3540 bytes */
-    {0x19a00, 0x602c0005, 0x986, 8, 8, 1, 0, "USSSI"}, /* any_field, 2376 bytes */
-    {0x1a400, 0x602c0007, 0x986, 8, 8, 1, 0, "USI"}, /* any_fill, 4460 bytes */
-    {0x1b600, 0x602c0007, 0x986, 8, 8, 1, 0, "USSSI"}, /* any_resolve, 4188 bytes */
+    {0x500, 0x602c0007, 0x20186, 64, 1, 1, 0, "USSSIB"}, /* search, 3752 bytes */
+    {0x1400, 0x602c0007, 0x986, 8, 8, 1, 0, "USSSI"}, /* scale, 2996 bytes */
+    {0x2000, 0x602c0011, 0x28d86, 8, 8, 1, 0, "USSSI"}, /* any_field, 14684 bytes */
+    {0x5a00, 0x602c0007, 0x986, 8, 8, 1, 0, "USI"}, /* any_fill, 5588 bytes */
+    {0x7000, 0x602c0009, 0x986, 8, 8, 1, 0, "USSSSI"}, /* any_resolve, 7184 bytes */
+    {0x8d00, 0x602c0011, 0x28d86, 8, 8, 1, 0, "USSSSI"}, /* any_field_net, 15156 bytes */
+    {0xc900, 0x602c0011, 0x28d86, 8, 8, 1, 0, "USSSSSI"}, /* any_field_flows, 15344 bytes */
+    {0x10500, 0x602c0005, 0x986, 8, 8, 1, 0, "USSSI"}, /* any_copy, 1004 bytes */
+    {0x10900, 0x602c0001, 0x58186, 64, 1, 1, 0, "USSI"}, /* wide, 1492 bytes */
+    {0x10f00, 0x602c0003, 0x986, 8, 8, 1, 0, "USSSI"}, /* any_signs, 984 bytes */
+    {0x11300, 0x602c0009, 0x986, 8, 8, 1, 0, "USI"}, /* any_large, 2900 bytes */
+    {0x11f00, 0x602c0001, 0x986, 8, 8, 1, 0, "USI"}, /* any_used, 272 bytes */
 };
-static const uint32_t FSR_ADDRESS_WORDS[] = {1, 193, 321, 1217, 1729, 1793, 2433, 2781, 3364, 3393, 3467, 3723, 4033, 4545, 17804, 17816, 17857, 18247, 25345, 26241, 26881, 28033};
+static const uint32_t FSR_ADDRESS_WORDS[] = {1, 193, 321, 1281, 2049, 5761, 7169, 9025, 12865, 16705, 16961, 17345, 17601, 18369};

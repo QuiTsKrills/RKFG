@@ -1,4 +1,4 @@
-/* RKFG 0.7.1 · A MihawkGen saját jelenetének webes vezérlése.
+/* RKFG 0.8.9 · A MihawkGen saját jelenetének webes vezérlése.
  * Két eredeti kép között időarányosan számított kép jelenik meg.
  * Grown from the PS5 Vulkan Template starter (MIT, Copyright (C) 2026 Mihawk).
  *
@@ -89,7 +89,7 @@ public:
 	fg_context *framegen{ nullptr };
 	VulkanExample() : VulkanExampleBase()
 	{
-		title = "RKFG 0.7.1";
+		title = "RKFG 0.8.9";
 		camera.type = Camera::CameraType::lookat;
 		// Vulkan 1.3's dynamic rendering, as the starter; the base class's helpers
 		// for the swapchain pass transition the stencil too
@@ -623,8 +623,8 @@ public:
         resizeNetwork();
         
         retryAt=now_seconds()+3;
-        control.online=control.direct=control.bridge=true;
-        control.appTitle="PPSA99317";control.detection=2;
+        control.online=control.direct=true;
+        control.appTitle="PPSA99317";
         checkCpuClock();
         sampleStart=now_seconds();
     }
@@ -882,7 +882,7 @@ public:
 
         const double now=now_seconds();
         control.sample(now,plan.fresh);
-        if(plan.fresh)linkGame.frame(control,now,sentFG,false,plan.draw);
+        if(plan.fresh)linkGame.frame(control,now,sentFG,plan.draw);
         if(now-sampleStart>=1.0){
             monitor(now-sampleStart);
             if(!linkGame.connected&&control.aq&&activeScale&&control.gpuMs>0&&control.bench!=1&&now>=nextScale){
@@ -918,10 +918,10 @@ public:
             return hit;
         };
         auto& c=control;
-        const char* tabs[]={"Frame Gen","Upscaling","Benchmark","Overlay"};
-        for(int i=1;i<=4;++i){
-            if(i>1)ImGui::SameLine();
-            if(button(tabs[i-1],tab==i)&&tab!=i){
+        static const struct{const char* name;int tab;}tabs[]={{"Frame Gen",1},{"Upscaling",2},{"Display",5},{"Benchmark",3},{"Overlay",4}};
+        for(const auto& t:tabs){
+            const int i=t.tab;if(i>1)ImGui::SameLine();
+            if(button(t.name,tab==i)&&tab!=i){
                 tab=i;c.oldBase=-1;
                 if(i!=3&&c.bench==1)c.bench=0;
             }
@@ -929,8 +929,8 @@ public:
         ImGui::Separator();
         if(tab==4){
             ImGui::TextUnformatted("Overlay above games");
-            if(button("OFF",!c.prefEnabled))c.prefEnabled=false;
-            ImGui::SameLine();if(button("ON",c.prefEnabled))c.prefEnabled=true;
+            if(button("OFF",!c.ovlOn))c.ovlOn=false;
+            ImGui::SameLine();if(button("ON",c.ovlOn))c.ovlOn=true;
             if(!linkGame.connected)ImGui::TextDisabled("Start the RKFG controller to use the overlay");
             else ImGui::TextDisabled("Position, size and readings: web page, Dashboard");
             return;
@@ -940,11 +940,11 @@ public:
             ImGui::SameLine();ImGui::Text("%d s left",c.left);
             return;
         }
-        auto options=[&](const char* label,int& setting,const std::vector<int>& list){
+        auto options=[&](const char* label,int& setting,const std::vector<int>& list,const char* none="Auto"){
             ImGui::PushID(label);ImGui::TextUnformatted(label);
             for(int n:list){
                 ImGui::SameLine();
-                if(button(n?std::to_string(n).c_str():"Auto",setting==n))setting=n;
+                if(button(n?std::to_string(n).c_str():none,setting==n))setting=n;
             }
             ImGui::PopID();
         };
@@ -960,10 +960,13 @@ public:
         static unsigned looked=0;if(looked++%60==0)c.ownLsfg=access("/data/rkfg/lsfg/lsfg4.bin",R_OK)==0;
         if(c.ownLsfg||c.lsfg){ImGui::SameLine();if(button("LSFG 4",c.lsfg)){c.setGenerator(2);c.lsfgFailed=false;if(c.mode==M::off)c.mode=M::fixed;}}
         if(c.mode!=M::off){
-            if(button("FIXED 2x",c.mode==M::fixed))c.mode=M::fixed;
+            if(button("FIXED",c.mode==M::fixed))c.mode=M::fixed;
             ImGui::SameLine();if(button("ADAPTIVE",c.mode==M::adaptive))c.mode=M::adaptive;
         }
-        if(c.mode==M::adaptive){const int least=c.base==60?60:30;int goal=std::max(c.target,least);if(ImGui::SliderInt("Target FPS",&goal,least,120))c.target=std::clamp(goal,least,120);}
+        if(c.mode!=M::off){
+            const char* many[2][3]={{"2x","3x","4x"},{"60 FPS","90 FPS","120 FPS"}};
+            for(int i=0;i<3;i++){if(i)ImGui::SameLine();if(button(many[c.mode==M::adaptive][i],c.target==60+30*i))c.target=60+30*i;}
+        }
         if(c.mode!=M::off)ImGui::TextDisabled(c.lsfg&&c.lsfgFailed?"The LSFG file is for an older version":"Also on in games, from their next start");
         }
         if(tab==2){
@@ -976,18 +979,22 @@ public:
         ImGui::SliderInt("Sharp",&c.sharp,0,100);
         return;
         }
-        if(tab==1){
-        if(c.mode!=M::off){
+        if(tab==5){
             const int q=c.quality;
-            options("Processing resolution",c.quality,{0,540,720,900,1080,1440});
-            if(c.quality==1440)ImGui::TextDisabled("Experimental | 1080p output");
+            if(c.mode==M::off){ImGui::TextDisabled("Turn on frame generation first");return;}
+            options("Resolution",c.quality,{0,540,720,900,1080},"Original");
             if(q!=c.quality){if(!c.quality)c.autoStart();c.failed=false;}
+            const char* amounts[]={"Off","Low","Medium","High"};
+            ImGui::PushID("blur");ImGui::TextUnformatted("Motion blur in games");
+            for(int i=0;i<4;i++){ImGui::SameLine();if(button(amounts[i],c.blur==i))c.blur=i;}
+            ImGui::PopID();
+            return;
         }
+        if(tab==1){
         if(old!=c.mode||base!=c.base||goal!=c.target||generator!=c.generator()){c.resetMeter();measured.fill(false);}
         if(button("Low latency",c.low))c.low^=1;
         ImGui::SameLine();if(button("Force 120 Hz",c.force120))c.force120^=1;
-        ImGui::SliderInt("Guard",&c.guard,0,100);
-        if(button("Anti-Ghosting",c.cut))c.cut^=1;
+        int guard=c.guard;if(ImGui::SliderInt("Guard",&guard,0,100))c.setGuard(std::clamp(guard,0,100));
         return;
         }
         options("Base FPS",c.base,{30,40,60});

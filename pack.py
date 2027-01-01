@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib,json,re,zlib
 base=max(d for d in Path('PS5-output').iterdir() if (d/'PPSA99317/eboot.bin').is_file())/'PPSA99317'
-assert json.loads((base/'sce_sys/param.json').read_text())['localizedParameters']['en-US']['titleName']==(title:='RKFG Test 0.7.1')
+assert json.loads((base/'sce_sys/param.json').read_text())['localizedParameters']['en-US']['titleName']==(title:='RKFG Test 0.8.9')
 files=sorted(p for p in base.rglob('*') if p.is_file())
 h=hashlib.sha256()
 with open('out/app.bin','wb') as b,open('out/table.inc','w') as t:
@@ -15,6 +15,6 @@ with open('out/app.bin','wb') as b,open('out/table.inc','w') as t:
   packed=zlib.compress(data,9)
   print('{'+json.dumps(path)+','+str(b.tell())+','+str(len(packed))+','+str(len(data))+'},',file=t)
   b.write(packed)
-Path('out/version.inc').write_text('"0.7.1-'+h.hexdigest()[:10]+'"')
+Path('out/version.inc').write_text('"0.8.9-'+h.hexdigest()[:10]+'"')
 print(base,len(files),h.hexdigest()[:10])
 Path('out/title.inc').write_text(json.dumps(title))

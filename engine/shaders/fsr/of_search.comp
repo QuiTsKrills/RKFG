@@ -90,6 +90,16 @@ void main()
         sWin[idx] = luma_at(lumaSecond, clamp(winOrigin + ivec2(wx, wy), ivec2(0), lumaHi));
     }
     barrier();
+    if (usePred)
+    {
+        // mostly out of the other picture: what is known from beside it stays
+        const ivec2 from = blockOrigin + currentVector, in_view = min(from + 8, lumaHi + 1) - max(from, ivec2(0));
+        if (min(in_view.x, in_view.y) < 4)
+        {
+            if (tid == 0u && ofPos.x < int(pc.w) && ofPos.y < int(pc.h)) imageStore(outFlow, ofPos, vec4(vec2(currentVector), 0.0, 0.0));
+            return;
+        }
+    }
     uint sad = 0u;
     for (int r = 0; r < 8; ++r)
     {

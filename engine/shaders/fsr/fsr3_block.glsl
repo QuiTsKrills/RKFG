@@ -11,13 +11,13 @@ layout(set = 0, binding = 0, std140) uniform Fsr3Block
     float t;
     uint w;
     uint h;
-    uint seq;
+    float guard; // how strictly the added frame is checked, 0 to 1
     uint rw;
     uint rh;
     uint pass;
-    uint mask_b;
+    float blur; // motion blur: the part of a frame of the game for which the shutter is open
     uint mask_a;
-    uint ui;
+    uint ui; // LSFG 4: the size of its motion's unit in pixels, a float
 } pc;
 const uint FRAME_TAG = 240u; // the number of the game's frame, written by the command list
 uint luma_at(sampler2D s, ivec2 q) { return uint(texelFetch(s, q, 0).x * 255.0 + 0.5); }

@@ -11,17 +11,18 @@
 #endif
 enum phase { WAITING = 1, STARTING, LOADING, RUNNING, HOME, PAUSED, FAILED, LATE, CLOSED, FAST };
 void allow_120(int on); /* refresh.c: for the games that start after it */
-void any_session(pid_t); /* any.c: a game RKFG knows nothing of */
+void any_session(pid_t); /* any.c: from its first moment to its end */
 /* What RKFG asks for (file "switch"), read twice a second */
 struct wish {
-    int on, percent;
-    int fixes;   /* for the picture guard: 1 subtitles, 2 screen edges, 4 moving text, 16 not around the car, 32 not everywhere */
+    int on, percent; /* of the render size, 0 = as the game wants */
     int current; /* RKFG still ships this very engine */
-    int queue;   /* flips that may wait for the screen with one added frame */
+    int queue;   /* pictures of the game that may wait for the screen */
     int fsr;     /* 0 MihawkGen, 1 FSR 3.1, 2 LSFG 4 with the user's own file */
-    int adaptive; /* follows target; else always one added frame */
-    int force;   /* games in general: a 120 Hz output from the start */
-    int target;  /* 60, 90 or 120 FPS on the screen */
+    int force;   /* a 120 Hz output also for games that do not say they can */
+    int most;    /* pictures for each frame of the game, itself included: 2 to 4. With a goal, at most so many */
+    int goal;    /* 0: always `most` pictures. Else the pictures a second that are to be shown: 60, 90 or 120 */
+    int blur;    /* motion blur over all that is shown: 0 none, 1 to 3 */
+    int guard;   /* how strictly added pictures are checked, 0 to 100 */
 };
 extern struct wish wish;
 
@@ -47,17 +48,7 @@ struct module_info { uint64_t base, size, text, data, data_size, virtual_base, r
 int modules(pid_t, struct module_info *, int most);
 int kernel_read(uint64_t at, void *, size_t);
 extern char game_title[16];
-uint64_t code_room(pid_t, size_t);                       /* the end of the game's unwind tables */
+uint64_t code_room(pid_t, const struct module_info *, size_t); /* where nothing is: behind its constants, or the end of its unwind tables; else 0 */
 uint64_t symbol(pid_t, const char *lib, const char *name);
 int console_awake(void);
 void false_alarm(void);
-struct span;
-int memory_map(pid_t, struct span *, int most); /* where GPU descriptors can lie */
-
-/* prepare.c */
-#define RECORD (GAME + 0xE7C6F80) /* where the buffer routine keeps its notes */
-enum { NOT_YET = 0, PREPARED = 1, TOO_LATE = -1, OTHER_VERSION = -2, OCCUPIED = -3, NO_ROOM = -4, WRITE_FAILED = -5 };
-int prepare(pid_t);        /* call with the game held, until it is not NOT_YET */
-void prepare_picture(pid_t, int percent);
-int lift_limit(pid_t); /* 1 = the game may run faster than 30 FPS */
-void keep_picture(pid_t, int percent); /* puts back what another mod changed */

@@ -9,7 +9,7 @@ def state(port,*keys):
     h=http.client.HTTPConnection('127.0.0.1',port,timeout=4)
     h.request('GET','/status',headers={'X-RKFG':'panel'})
     s=json.loads(h.getresponse().read());return tuple(s[k] for k in keys)
-K=('prefEnabled','ovlCorner','ovlSize','ovlItems')
+K=('ovlOn','ovlCorner','ovlSize','ovlItems')
 def write(v):
     p=[0,0,30,60,0,0,0,0,0,0,0,0,0,0,v];tag=0x524b0360;body=struct.pack('<15i',*p);c=tag
     for b in body:c=(c*31+b)&0xffffffff
@@ -21,7 +21,7 @@ try:
         b=pw.chromium.launch(args=['--no-sandbox']);p=b.new_page(viewport={'width':390,'height':844})
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto(f'http://127.0.0.1:{port}/');time.sleep(1.2)
-        for s in ('#prefEnabled','#ovlCorner [data-val="3"]','#ovlSize [data-val="1"]','#ovlItems >> text=1% low','#ovlItems >> text=SSD temp'):
+        for s in ('#ovlOn','#ovlCorner [data-val="3"]','#ovlSize [data-val="1"]','#ovlItems >> text=1% low','#ovlItems >> text=SSD temp'):
             p.click(s);time.sleep(1.2)
         want=(1,3,1,USUAL&~(1<<3)&~(1<<13));assert state(port,*K)==want and not errors,(state(port,*K),errors)
         p.click('#basic');time.sleep(1.2);assert state(port,'ovlItems')==(3,)

@@ -1,7 +1,6 @@
 /* The console: processes, the game's memory, rest mode, log and status.
  * SPDX-License-Identifier: GPL-3.0-or-later. Credits: THIRD_PARTY_NOTICES.txt. */
 #include "engine.h"
-#include "textures.h"
 #include <errno.h>
 #include <pthread.h>
 #include <ps5/kernel.h>
@@ -31,7 +30,7 @@ void say(const char *fmt, ...)
     static double first;
     if (!first) first = now();
     struct stat st;
-    if (!stat(DIR "/engine.log", &st) && st.st_size > 262144) rename(DIR "/engine.log", DIR "/engine.old.log");
+    if (!stat(DIR "/engine.log", &st) && st.st_size > 1048576) rename(DIR "/engine.log", DIR "/engine.old.log");
     FILE *f = fopen(DIR "/engine.log", "a");
     if (!f) return;
     fprintf(f, "%8.2f ", now() - first);
@@ -46,7 +45,7 @@ void say(const char *fmt, ...)
 }
 
 /* ---- status and wishes: a thread of its own, so a long search never looks like a hang */
-struct wish wish = {1, 55, 49, 1, 2, 0, 0, 60};
+struct wish wish = {.on = 1, .current = 1, .queue = 2, .most = 2};
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t thread;
 static volatile int quit, asleep;
@@ -79,16 +78,17 @@ static void read_wish(void)
 {
     FILE *f = fopen(DIR "/switch", "r");
     if (!f) return;
-    int on, percent, fixes, queue, target, fsr, force;
+    int on, percent, queue, most, goal, fsr, force, guard, blur;
     char id[32];
-    if (fscanf(f, "%d %d %d %d %d %d %d %31s", &on, &percent, &fixes, &queue, &target, &fsr, &force, id) == 8) {
-        if (percent == 50 || percent == 55 || percent == 60) wish.percent = percent;
-        wish.fixes = (fixes & 0x37) | 1;
+    if (fscanf(f, "%d %d %d %d %d %d %d %d %d %31s", &on, &percent, &queue, &most, &goal, &fsr, &force, &guard, &blur, id) == 10) {
+        wish.percent = percent >= 20 && percent <= 100 ? percent : 0;
         wish.fsr = fsr >= 0 && fsr <= 2 ? fsr : 0;
         wish.force = force & 1;
-        wish.adaptive = force >> 1 & 1;
+        wish.guard = guard < 0 ? 0 : guard > 100 ? 100 : guard;
+        wish.blur = blur < 0 ? 0 : blur > 3 ? 3 : blur;
         wish.queue = queue == 3 ? 3 : 2;
-        wish.target = target < 30 ? 30 : target > 120 ? 120 : target;
+        wish.most = most < 2 ? 2 : most > 4 ? 4 : most;
+        wish.goal = goal == 60 || goal == 90 || goal == 120 ? goal : 0;
         wish.current = !strcmp(id, ENGINE_ID);
         wish.on = on == 1;
     }
@@ -284,14 +284,21 @@ int modules(pid_t pid, struct module_info *to, int most)
     return n;
 }
 int kernel_read(uint64_t at, void *to, size_t n) { return at < 0xFFFF800000000000ULL || at + n < at ? -1 : kernel_copyout((intptr_t)at, to, n); }
-uint64_t code_room(pid_t pid, size_t n)
+/* Constants end somewhere in their last page, and zeros fill it up to the data. Where that is too little, the last of the unwind tables
+ * go: they are for functions at the very end of the program. */
+uint64_t code_room(pid_t pid, const struct module_info *m, size_t n)
 {
-    walk(pid);
-    for (int i = 0; i < seen.listed_n; i++) {
-        const struct module_info *m = &seen.m[seen.listed[i]];
-        if (m->base == GAME) return m->room ? (m->room - 0x40 - n) & ~15ULL : 0;
+    enum { PAGE = 0x4000, APART = 0x100 };
+    static uint8_t b[PAGE];
+    const uint64_t end = m->virtual_base;
+    if (!(end & (PAGE - 1)) && end > m->base + PAGE && end < m->base + m->size && n + APART < PAGE && !peek(pid, end - PAGE, b, PAGE)) {
+        int used = PAGE;
+        while (used && !b[used - 1]) used--;
+        const uint64_t at = (end - n) & ~15ULL;
+        if (used && at >= end - PAGE + (unsigned)used + APART && executable(pid, at, n)) return at; /* none used: not loaded yet */
     }
-    return 0;
+    const uint64_t at = m->room ? (m->room - 0x40 - n) & ~15ULL : 0;
+    return at && executable(pid, at, n) ? at : 0;
 }
 char *nid_encode(const char *, char[12]); /* the SDK's */
 /* A library's table of names is read once and kept. */
@@ -327,25 +334,6 @@ uint64_t symbol(pid_t pid, const char *lib, const char *name)
     }
     return 0;
 }
-int memory_map(pid_t pid, struct span *to, int most)
-{
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, pid}, count = 0;
-    size_t n = 0;
-    if (!reachable(pid) || sysctl(mib, 4, NULL, &n, NULL, 0)) return 0;
-    n = n * 4 / 3;
-    char *map = malloc(n);
-    if (map && !sysctl(mib, 4, map, &n, NULL, 0))
-        for (char *p = map; p < map + n && count < most;) {
-            const struct kinfo_vmentry *e = (const struct kinfo_vmentry *)p;
-            if (e->kve_structsize <= 0) break;
-            p += e->kve_structsize;
-            if (!(e->kve_protection & 1) || e->kve_end - e->kve_start > 0x80000000ULL || e->kve_start < 0x1000000000ULL || e->kve_start >= 0x1100000000ULL) continue;
-            to[count++] = (struct span){e->kve_start, e->kve_end};
-        }
-    free(map);
-    return count;
-}
-
 /* ---- rest mode: the system says so about 130 ms before it stops the game. Any doubt means awake. */
 static struct { intptr_t flag[2]; int open, seen_awake, odd; uint64_t ignore; } rest;
 static int system_flags(uint64_t v[2])

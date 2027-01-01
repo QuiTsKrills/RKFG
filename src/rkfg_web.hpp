@@ -1,4 +1,4 @@
-// RKFG 0.3.1 • GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <string>
 #include <cmath>
@@ -15,23 +15,20 @@ inline bool idleClockOK(double start,double end,double elapsed){
 enum OvlItem{ovlFps,ovlMs,ovlMix,ovlLow,ovlCpu,ovlCpuTemp,ovlCpuClock,ovlGpuTemp,ovlGpuClock,ovlRam,ovlVram,ovlFan,ovlPower,ovlSsd,ovlCount};
 constexpr int ovlAll=(1<<ovlCount)-1,ovlBasic=1<<ovlFps|1<<ovlMs,ovlUsual=ovlAll&~(1<<ovlCpuClock); // the CPU clock never moves on a console
 struct Control{
-    double displayFps=-1;int displaySource=0,prefRequest=-1,ovlState=0; // ovlState: 0 waiting, 1 on, -1 failed, -2 disabled, -3 game not responding
-    bool prefLive=false,prefEnabled=false;
+    double displayFps=-1;int ovlRequest=-1,ovlState=0; // ovlState: 0 waiting, 1 on, -1 failed, -2 disabled, -3 game not responding
+    bool otherOverlay=false,ovlOn=false;
     std::string sys; // console readings as JSON members
     double sysUntil=0; // the panel asked for them recently
     int ovlCorner=1,ovlSize=0,ovlItems=ovlUsual; // corner: top left, top right, bottom left, bottom right
     double displayMs=-1,displayLow=-1; // frame time and 1% low of a game without RKFG support
     // Frame generation in games (framegen.hpp). fgState: 0 off, 1 on its way or paused, 2 generating, -1 a problem
-    int fgFloor=30,fgState=0,fgReal=0,fgGen=0;double fgTemp=-1;std::string fgText;
+    int fgState=0,fgReal=0,fgGen=0;double fgTemp=-1;std::string fgText;
     std::string appTitle;int gamePid=0; // the running game, 0 for none
-    int detection=0; // 0 idle, 1 directory hint, 2 explicit client, 3 ambiguous, -1 unavailable
-    int registration=0,installErr=0,installStep=0;
-    int saved=0,gameKind=0,appState=0;
+    int saved=0,appState=0;
     bool menu=false;
     bool direct=false;
     int speed=100,path=0;
-    double serviceCpu=-1;
-    bool online=false,stop=false,bridge=false;int aq=0,applied=0;
+    bool online=false,stop=false;int aq=0,applied=0;
     int cpuSource=0; // 0: nincs mérés, 1: folyamat, 2: főszál
     double cpuMs=-1,paceMs=-1;
     // Abszolút határidő: a renderelés idejét nem adjuk hozzá a képközhöz.
@@ -43,7 +40,7 @@ struct Control{
         return unsigned(std::min(remain,1./rate())*1000000.);
     }
     Mode mode=Mode::off;
-    int upscale=0,dynamic=0,low=0,mini=0,force120=0;
+    int upscale=0,dynamic=0,low=0,force120=0;
     bool amdError=false,lowActive=false;
     double waitMs=-1;
     double cpu=-1,gpu=-1,gpuMs=-1,ram=-1,peak=-1,lowFps=-1;
@@ -66,7 +63,8 @@ struct Control{
     int fps=0,realFps=0,genFps=0,outFps=0;
     uint64_t frames=0,generated=0,originals=0,shown=0,bytes=0;
     double ms=-1,due=0;
-    int sharp=0,guard=0,cut=0;
+    int blur=0; // motion blur in games: off, low, medium, high
+    int sharp=0,guard=50,cut=1; // cut: with any guard, also watches for scene cuts
     // Az új kimeneti képek közti időt mérjük, az ismétlések kimaradnak.
     // Az első két másodperc bemelegítés. A Welford-képlet nem tárol teljes naplót.
     int bench=0,left=0,benchFrames=0,gpuSamples=0;
@@ -98,7 +96,14 @@ struct Control{
         }
         ++benchFrames;last=now;
     }
-    int rate() const{return mode==Mode::off?base:mode==Mode::fixed||fsr?base*2:std::max(base,target);} // the app's own FSR always doubles; a game follows the target
+    void setGuard(int n){guard=n;cut=n>0;}
+    // Fixed shows two to four pictures for each of the game's, saved as what that makes of 30 FPS; Adaptive as many as the target takes.
+    int times()const{return target/30;}
+    int rate()const{ // of the app's own scene; its FSR always doubles
+        if(mode==Mode::off)return base;
+        const int n=fsr?2:mode==Mode::fixed?times():std::max(1,target/base);
+        return base*std::min(n,120/base);
+    }
     bool neural()const{return rate()>base&&!fsr&&!lsfg&&available;}
     int desired()const{return quality?quality:automatic;}
     int slow=0,fast=0;

@@ -3,18 +3,13 @@ luma of_luma.comp
 down of_downsample.comp
 search of_search.comp
 scale of_scale.comp
-of_clear fi_of_clear.comp
-of_scatter fi_of_scatter.comp
-of_resolve fi_of_resolve.comp
-prep fi_mv_prep.comp
-skeys fi_mv_scatter_keys.comp
-swrite fi_mv_scatter_write.comp
-down4 fi_mv_down4.comp
-resolve fi_resolve.comp -DHW_HDR=1
-clear fi_mv_prep.comp -DCLEAR_ONLY=1
-up up.comp
-hud0 hud.comp -DHALF=0
-hud1 hud.comp -DHALF=1
 any_field any_field.comp
 any_fill any_fill.comp
 any_resolve any_resolve.comp
+any_field_net any_field.comp -DNET
+any_field_flows any_field.comp -DFLOWS
+any_copy any_copy.comp
+wide of_wide.comp
+any_signs any_signs.comp
+any_large any_large.comp
+any_used any_used.comp

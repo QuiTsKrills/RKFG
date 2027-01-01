@@ -24,7 +24,27 @@ void main()
     if (o.x >= size.x || o.y >= size.y)
         return;
     const vec4 here = texelFetch(field, o, 0);
-    if (here.z < 5.0) { imageStore(filled, o, here); return; }
+    if (here.z < 5.0)
+    {
+        // what glitters or changes by itself finds a motion of its own in every square, and falls to pieces: such a one follows most around it. A thin line has two of its own beside it and stays
+        if (here.z > 0.5)
+        {
+            vec4 f[9];
+            for (int i = 0; i < 9; ++i) f[i] = texelFetch(field, clamp(o + ivec2(i % 3, i / 3) - 1, ivec2(0), size - 1), 0);
+            int own = -1, most = 0;
+            vec4 to = here;
+            for (int i = 0; i < 9; ++i)
+            {
+                own += same(f[i].xy, here.xy) ? 1 : 0;
+                int n = 0;
+                for (int k = 0; k < 9; ++k) n += same(f[i].xy, f[k].xy) ? 1 : 0;
+                if (n > most) { most = n; to = f[i]; }
+            }
+            if (own <= 1 && most > own + 1) { imageStore(filled, o, vec4(to.xy, here.zw)); return; }
+        }
+        imageStore(filled, o, here);
+        return;
+    }
     const ivec2 way[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(1, 1), ivec2(-1, 1), ivec2(1, -1), ivec2(-1, -1));
     vec2 v[16];
     float weight[16];

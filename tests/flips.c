@@ -12,7 +12,7 @@ static int fake_ioctl(int fd,unsigned long req,void* arg){
 #define ioctl fake_ioctl
 #define open(...) 99
 #define close(x) ((void)0)
-#include "../overlay/prefbar/src/flips.c"
+#include "../overlay/src/flips.c"
 static flips_t run(double frame,int hitch,int* reads){
     double next=0,t=0;int n=0;flips_t f={0};double report=1000;*reads=0;flips_reset();sim_count=0;
     while(t<12000){

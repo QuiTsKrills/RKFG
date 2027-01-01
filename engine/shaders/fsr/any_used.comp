@@ -1,0 +1,15 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later. RKFG: which squares of 128 pixels of the game's picture hold anything but black.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#include "fsr3_block.glsl"
+layout(set = 0, binding = 1) uniform sampler2D picture;
+layout(set = 0, binding = 2, r8) uniform writeonly image2D squares; // read and cleared by the hooks
+void main()
+{
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy) * 8 + 3;
+    if (any(greaterThanEqual(o, textureSize(picture, 0))))
+        return;
+    const vec3 c = texelFetch(picture, o, 0).rgb;
+    if (max(c.r, max(c.g, c.b)) > 0.006) imageStore(squares, o / 128, vec4(1.0));
+}

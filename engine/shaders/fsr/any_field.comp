@@ -5,45 +5,186 @@
 #extension GL_EXT_control_flow_attributes : require
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #include "fsr3_block.glsl"
+#include "rim.glsl"
 layout(set = 0, binding = 1) uniform sampler2D lumaNew;
 layout(set = 0, binding = 2) uniform sampler2D lumaOld;
 layout(set = 0, binding = 3) uniform sampler2D flow; // from the new picture to the old one, in texels of the luma
-layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D field; // vector in parts of the picture, how badly it fits
+#if defined(NET)
+layout(set = 0, binding = 4) uniform sampler2D found; // MihawkGen's: to the old and to the new picture, for the middle, in its own texels at half its size
+#define OUT 5
+#elif defined(FLOWS)
+layout(set = 0, binding = 4) uniform sampler2D toOld; // LSFG's: for each place in the new picture where it was, in pixels of a smaller picture
+layout(set = 0, binding = 5) uniform sampler2D toNew; // for each place in the old one where it goes
+#define OUT 6
+#else
+#define OUT 4
+#endif
+layout(set = 0, binding = OUT, rgba16f) uniform writeonly image2D field; // vector in parts of the picture, how badly it fits
+// What did not change here says nothing about what moves behind it: letters and signs do not count.
+vec2 usual; // how most of what is around here moves
+vec2 inner; // how it moves a little nearer to the middle of the picture
+float coming = 0.0; // 1: here it comes in or goes out at the rim
+float unseen; // what a motion that leads out of one of the pictures costs
+float counts[13]; // every other one of 5 by 5
+float fit, bestFit; // how badly the pictures agree along the last motion, and along the best one
+// The lower the better. A motion along which both show the same lines says more than one along which both show nothing at all: else a
+// thin pole is lost before the sky, and a small sign before a plain map.
 float cost(vec2 at, vec2 v, vec2 inv)
 {
-    float e = 0.0;
-    [[dont_unroll]] for (int y = -2; y <= 2; ++y)
-        [[unroll]] for (int x = -2; x <= 2; ++x)
-        {
-            const vec2 q = at + vec2(x, y) * 1.5;
-            const vec2 a = (q - v * (1.0 - pc.t)) * inv, b = (q + v * pc.t) * inv;
-            e += min(abs(textureLod(lumaNew, a, 0.0).x - textureLod(lumaOld, b, 0.0).x), 0.25);
-        }
-    return e * (255.0 / 25.0);
+    float e = 0.0, seen = 0.0, lost = 0.0, low = 1.0, high = 0.0;
+    [[unroll]] for (int i = 0; i < 13; ++i)
+    {
+        const vec2 q = at + vec2((i * 2) % 5 - 2, (i * 2) / 5 - 2) * 1.5;
+        const vec2 a = (q - v * (1.0 - pc.t)) * inv, b = (q + v * pc.t) * inv;
+        const bool in_both = all(equal(clamp(vec4(a, b), 0.0, 1.0), vec4(a, b)));
+        const float x = textureLod(lumaNew, a, 0.0).x, y = textureLod(lumaOld, b, 0.0).x;
+        seen += in_both ? counts[i] : 0.0;
+        lost += a != clamp(a, 0.0, 1.0) && b != clamp(b, 0.0, 1.0) ? counts[i] : 0.0; // in neither
+        e += in_both ? counts[i] * min(abs(x - y), 0.25) : 0.0;
+        low = min(low, min(x, y));
+        high = max(high, max(x, y));
+    }
+    // where one picture has it no more, or not yet, what is known beside it decides
+    if (seen < 0.3) { fit = unseen; return unseen + 8.0 * lost + min(0.3 * length(v - inner), 16.0); }
+    fit = e / seen * 255.0 + (1.0 - seen);
+    const float seen_lines = (high - low) * 255.0;
+    return fit - 0.4 * min(seen_lines, 40.0) * max(1.0 - 2.0 * fit / (seen_lines + 1.0), 0.0) + 2.0 * min(length(v - usual) * 0.25, 1.0) + coming * min(0.3 * length(v - inner), 6.0);
+}
+#if defined(NET)
+// from the new to the old picture, in parts of the picture; what is here at this moment is somewhere else in the middle
+vec2 whole(vec2 uv) { const vec4 f = textureLod(found, uv, 0.0) / vec2(textureSize(found, 0)).xyxy; return f.xy - f.zw; }
+vec2 motion(vec2 uv) { const vec2 v = whole(uv); return pc.t == 0.5 ? v : whole(uv - v * (0.5 - pc.t)); }
+vec2 unit() { return 1.0 / vec2(textureSize(found, 0)); }
+#elif defined(FLOWS)
+vec2 back(vec2 uv) { return textureLod(toOld, uv, 0.0).xy * uintBitsToFloat(pc.ui) / vec2(pc.rw, pc.rh); }
+vec2 on(vec2 uv) { return textureLod(toNew, uv, 0.0).xy * uintBitsToFloat(pc.ui) / vec2(pc.rw, pc.rh); }
+vec2 motion(vec2 uv) { return back(uv + on(uv) * (1.0 - pc.t)); }
+vec2 other(vec2 uv) { return -on(uv + back(uv) * pc.t); }
+vec2 unit() { return 1.0 / vec2(textureSize(toOld, 0)); }
+#endif
+// The flow around these 8 by 8 places, read once for all of them
+const int ACROSS = 22, DOWN = 12;
+shared vec2 around[ACROSS * DOWN];
+// a motion that was tried is not tried again: mostly all around moves alike
+vec2 had[4];
+bool known(vec2 v)
+{
+    [[unroll]] for (int i = 0; i < 4; ++i) { const vec2 d = abs(v - had[i]); if (max(d.x, d.y) <= 0.13) return true; }
+    had[3] = had[2]; had[2] = had[1]; had[1] = had[0]; had[0] = v;
+    return false;
 }
 void main()
 {
+    const ivec2 corner = ivec2(gl_WorkGroupID.xy) * 2 - ivec2(10, 5); // of the flow, which has a fourth of these places
+    {
+        const ivec2 top = textureSize(flow, 0) - 1;
+        for (int i = int(gl_LocalInvocationIndex); i < ACROSS * DOWN; i += 64) around[i] = texelFetch(flow, clamp(corner + ivec2(i % ACROSS, i / ACROSS), ivec2(0), top), 0).xy;
+    }
+    barrier();
     const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
     if (o.x >= int(pc.w) || o.y >= int(pc.h))
         return;
     const vec2 size = vec2(textureSize(lumaNew, 0)), inv = 1.0 / size;
     const vec2 at = (vec2(o) + 0.5) * size / vec2(pc.w, pc.h);
-    const ivec2 hi = textureSize(flow, 0) - 1;
+    float all = 0.0;
+    int still = 0;
+    [[unroll]] for (int i = 0; i < 13; ++i)
+    {
+        const vec2 q = (at + vec2((i * 2) % 5 - 2, (i * 2) / 5 - 2) * 1.5) * inv;
+        const float d = abs(textureLod(lumaNew, q, 0.0).x - textureLod(lumaOld, q, 0.0).x);
+        counts[i] = clamp(d * 85.0, 0.15, 1.0);
+        still += d < 0.013 ? 1 : 0;
+        all += counts[i];
+    }
+    unseen = still > 5 ? 12.0 : 4.5; // a map near the rim stays where it is
+    [[unroll]] for (int i = 0; i < 13; ++i) counts[i] /= all;
+    {
+        const vec2 p = at / 8.0, m = vec2(textureSize(flow, 0)) * 0.5;
+        float x[9], y[9];
+        [[unroll]] for (int i = 0; i < 9; ++i)
+        {
+            const vec2 f = texelFetch(flow, clamp(ivec2(p) + (ivec2(i % 3, i / 3) - 1) * 3, ivec2(0), textureSize(flow, 0) - 1), 0).xy;
+            x[i] = f.x;
+            y[i] = f.y;
+        }
+        // the middle one of each
+        [[unroll]] for (int i = 0; i < 5; ++i)
+            [[unroll]] for (int j = i + 1; j < 9; ++j)
+            {
+                const vec2 l = vec2(min(x[i], x[j]), min(y[i], y[j])), h = vec2(max(x[i], x[j]), max(y[i], y[j]));
+                x[i] = l.x; x[j] = h.x; y[i] = l.y; y[j] = h.y;
+            }
+        usual = vec2(x[4], y[4]);
+        inner = further_in(flow, lumaNew, p, size, 3.0, usual);
+        // along this motion it is in one of the pictures only: what seems to agree with it there says little
+        const vec2 was = at + inner * pc.t, will = at - inner * (1.0 - pc.t);
+        if (still <= 5 && (min(min(was.x, was.y), min(will.x, will.y)) < 2.0 || max(max(was.x, will.x) - size.x, max(was.y, will.y) - size.y) > -2.0)) { usual = inner; coming = 1.0; unseen = 1.5; }
+    }
     vec2 best = vec2(0.0);
     float least = cost(at, best, inv) - 0.3; // what stands still, stands still
+    had[0] = had[1] = had[2] = had[3] = best;
+    bestFit = fit - 0.3;
+    const ivec2 hi = textureSize(flow, 0) - 1;
     // the block that comes by here lies half its way off
     const ivec2 near = clamp(ivec2(at / 8.0), ivec2(0), hi);
     const vec2 guess = texelFetch(flow, near, 0).xy;
-    const vec2 mid = (at - guess * (1.0 - pc.t)) / 8.0 - 0.5;
-    [[dont_unroll]] for (int y = -1; y <= 1; ++y)
-        [[dont_unroll]] for (int x = -1; x <= 1; ++x)
+    const ivec2 mid = ivec2(round((at - guess * (1.0 - pc.t)) / 8.0 - 0.5));
+#if defined(NET)
+    const int THEIRS = 13;
+#elif defined(FLOWS)
+    const int THEIRS = 26;
+#else
+    const int THEIRS = 0;
+#endif
+    [[dont_unroll]] for (int i = 0; i < THEIRS + 12; ++i)
+    {
+        vec2 v;
+        float more = 0.0;
+        const int k = i - THEIRS;
+#if defined(NET) || defined(FLOWS)
+        if (k < 0)
         {
-            const vec2 v = texelFetch(flow, clamp(ivec2(round(mid)) + ivec2(x, y), ivec2(0), hi), 0).xy;
-            const float c = cost(at, v, inv) + 0.02 * float(abs(x) + abs(y));
-            if (c < least) { least = c; best = v; }
+            // here, then around: motions end sharply, and the network's end a little beside
+            const int j = i % 13;
+            const vec2 d = j == 0 ? vec2(0.0) : j < 9 ? (j < 5 ? vec2((j & 1) * 2 - 1, (j >> 1 & 1) * 2 - 1) : j < 7 ? vec2((j & 1) * 2 - 1, 0.0) : vec2(0.0, (j & 1) * 2 - 1)) * 1.5 : vec2((j & 1) * 2 - 1, (j >> 1 & 1) * 2 - 1) * 5.0;
+            const vec2 p = at * inv + d * unit();
+#ifdef FLOWS
+            v = (i < 13 ? motion(p) : other(p)) * size;
+#else
+            v = motion(p) * size;
+#endif
+            more = 0.01 * float(j);
         }
-    const float c0 = cost(at, guess, inv);
-    if (c0 < least) { least = c0; best = guess; }
+        else
+#endif
+        if (k < 9)
+        {
+            const ivec2 n = ivec2(k % 3, k / 3) - 1;
+            v = texelFetch(flow, clamp(mid + n, ivec2(0), hi), 0).xy;
+            more = 0.02 * float(abs(n.x) + abs(n.y));
+        }
+        // at the rim nothing of what just comes in is known from the picture before: it moves like what is next to it
+        else v = k == 9 ? inner : k == 10 ? usual : guess;
+        if (known(v)) continue;
+        const float c = cost(at, v, inv) + more;
+        if (c < least) { least = c; best = v; bestFit = fit; }
+    }
+    // what comes past here on its way from one picture to the other, though nothing here tells of it: a pole before the sky
+    vec2 seen0 = best, seen1 = best;
+    int tries = 0;
+    [[dont_unroll]] for (int i = 0; i < 21 * 11 && tries < 6; ++i)
+    {
+        const ivec2 q = near + ivec2(i % 21 - 10, i / 21 - 5);
+        if (any(lessThan(q, ivec2(0))) || any(greaterThan(q, hi))) continue;
+        const ivec2 in_ = q - corner;
+        const vec2 v = around[in_.y * ACROSS + in_.x], d = abs((vec2(q) + 0.5) * 8.0 + v * (1.0 - pc.t) - at);
+        if (max(d.x, d.y) > 5.0 || dot(abs(v - seen0), vec2(1.0)) < 1.0 || dot(abs(v - seen1), vec2(1.0)) < 1.0) continue;
+        const float c = cost(at, v, inv) + 0.1;
+        if (c < least) { least = c; best = v; bestFit = fit; }
+        seen1 = seen0;
+        seen0 = v;
+        ++tries;
+    }
     // finer than the search was
     [[dont_unroll]] for (float s = 0.5; s > 0.1; s *= 0.5)
     {
@@ -52,8 +193,8 @@ void main()
         {
             const vec2 v = from + (i < 2 ? vec2(i == 0 ? s : -s, 0.0) : vec2(0.0, i == 2 ? s : -s));
             const float c = cost(at, v, inv) + 0.05;
-            if (c < least) { least = c; best = v; }
+            if (c < least) { least = c; best = v; bestFit = fit; }
         }
     }
-    imageStore(field, o, vec4(best * inv, least, 0.0));
+    imageStore(field, o, vec4(best * inv, max(bestFit, 0.0), 0.0));
 }

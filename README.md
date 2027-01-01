@@ -1,8 +1,10 @@
 # RKFG
 
-Universal Frame generation, an in-game overlay and a web dashboard for PS5 homebrew.
+**Universal frame generator** for PS5 games, with an in-game overlay and a web dashboard.
 
-> **Experimental.** RKFG is for consoles that already run homebrew. It changes ShellUI while a game is running and, if you switch frame generation on, GTA VI's code and memory. Use it offline, in story mode, at your own risk.
+Nothing in it is made for a single game: RKFG works from the finished pictures, and finds out by itself how each game uses its display and its memory.
+
+> **Experimental.** RKFG is for consoles that already run homebrew. It changes ShellUI while a game is running and, if you switch frame generation on, the code and memory of the game that runs. Use it offline, in story mode, at your own risk.
 
 ![Dashboard](docs/dashboard.png)
 
@@ -15,14 +17,15 @@ Universal Frame generation, an in-game overlay and a web dashboard for PS5 homeb
 | Overlay | FPS, frame time, 1% low, CPU, GPU, memory, fan, power and SSD readings over any game | Works |
 | RKFG Test | A Vulkan test app with MihawkGen and FSR 3.1 frame generation, upscaling and a benchmark | Works |
 | Web dashboard | Live readings and every setting, from a phone or PC | Works |
-| Other PS5 games | FSR 3.1 (made from the finished pictures) or LSFG 4: 30 to 60 FPS, 60 to 120 at 120 Hz | LSFG 4 ran in two games on a base PS5; FSR 3.1 is new and untested on the console |
-| GTA VI frame generation | MihawkGen, FSR 3.1 or LSFG 4 in the game itself, 30 to 60 FPS, more at 120 Hz | MihawkGen works on a base PS5; FSR 3.1 and LSFG 4 are new and untested on the console |
+| Frame generation in PS5 games | MihawkGen, FSR 3.1 or LSFG 4 from the finished pictures: 30 to 60 FPS, 60 to 120 at 120 Hz | All three ran in GTA VI, Sons of Sparta and Dying Light: The Beast on a base PS5 |
+| Lower render resolution | 540p to 1080p, where the game follows the screen | Experimental |
+| Motion blur | Three strengths over all of the picture but its signs, together with frame generation | Experimental |
 
 Upscaling only works in RKFG Test and in apps with RKFG support.
 
 ## Install
 
-1. Download `RKFG-0.7.1.elf`.
+1. Download `RKFG-0.8.9.elf`.
 2. Close RKFG Test if it is open.
 3. Send the ELF to your console's payload loader. A running RKFG is replaced.
 4. Open the address `http://<PS5 IP>:8765` in a browser. The start notification shows the port.
@@ -38,41 +41,36 @@ Switch it on under **Dashboard → Overlay**, in RKFG Test, or with three quick 
 - A new game gets three seconds to settle before the overlay appears.
 - RAM and VRAM are two shares of the same 16 GB. The colour turns amber, then red, as a share fills up.
 - There is no GPU load reading.
-- If PrefBar is running, it keeps drawing its own overlay.
+- Only one overlay can draw. While PrefBar runs, the page says **PREFBAR ACTIVE - KILL THE PROCESS** and RKFG's stays off; it comes back when PrefBar has stopped. If something of it stays on the screen, restart the console.
 
-## GTA VI frame generation
+## Frame generation in games
 
-It needs a **base PS5** and **PPSA38500 version 01.002.001**. Your payload loader must listen on port 9021, because RKFG starts the engine through it.
+It works on PS5 games in general, from their finished pictures. PS4 games do not work. Your payload loader must listen on port 9021, because RKFG starts the engine through it. Use it offline only, and save first.
 
-1. Choose **Frame Gen → MihawkGen** or **FSR 3.1** on the web page or in RKFG Test and wait for **Ready**.
-2. Start the game in story mode. Frame generation comes on by itself when the game has loaded.
-
-You can change between the two while you play. Guard strength and Anti-ghosting are for MihawkGen; FSR 3.1 has its own checks.
+1. Choose **Frame Gen → MihawkGen**, **FSR 3.1** or **LSFG 4** (below) on the web page or in RKFG Test and wait for **Ready**.
+2. Start the game. After about ten seconds of drawing frame generation comes on. You can change between the generators while you play.
 
 Hold **L1 + R1 + Left** to turn it off or on while you play. The setting is kept, so later starts need no steps. The overlay shows the split, for example `30 + 30`.
 
-The same settings serve RKFG Test and the game. In the game they mean:
-
-| Setting | In GTA VI |
+| Setting | In a game |
 | --- | --- |
-| Resolution | What the game renders at, from its next start: Auto 55% of 4K, 1080p or less 50%, 1440p 60%, the most the network can take |
-| Guard strength | From 50%: checks the whole picture for ghosts, and fixes the screen edges and moving text |
-| Anti-ghosting | Below 50% guard: the check for ghosts alone. From 50% it is part of the guard |
+| Fixed | 2×, 3× or 4×: always so many pictures for each of the game's. At 120 Hz a game at 30 becomes 60, 90 or 120. One that can do more is held to what the screen has room for: 60 FPS at 2×, 40 at 3× and 30 at 4× |
+| Adaptive | 60, 90 or 120 FPS: as many pictures as that takes. The game is held to the fastest even part of the goal it can keep: for 120 that is 60, 40 or 30 FPS, for 90 it is 45 or 30, for 60 it is 30 |
+| Guard strength | Looks for places where the two pictures of the game do not agree and picks a better motion or one of the two, so that there are fewer ghosts. 0 is off |
+| Force 120 Hz | RKFG asks for 120 Hz by itself when it needs it. This is for games that do not say they support it. Set it before the game starts; the screen must take 120 Hz. RKFG makes the system accept it (firmware 11.00 to 12.70, until the console restarts) |
 | Low latency | At most two frames wait for the screen instead of three |
-| Mode, Target | Adaptive with 90 or 120 adds two frames instead of one. Needs a 120 Hz output. 120 lifts the game to 40 FPS from its next start; what you get depends on what the GPU can do. At about 30 real FPS a 120 target runs as an even 90. Below 26 it goes back to one added frame |
+| Display: Resolution | Original leaves the game as it is. From the game's next start, see below |
+| Display: Motion blur | At once. In a game that leaves room for few pictures only the added ones are blurred |
 
-Sharpness and the upscaler do not reach the game yet. The engine also lightens some graphics settings to make room on the GPU.
+A game keeps the frame rate it has by itself. RKFG watches it at 60 Hz for some seconds first, twice, so frame generation pauses for a moment soon after the start. A game made for 30 FPS stays at 30, because many such games would run too fast otherwise.
 
-Switch off any 60 FPS patch and other frame generation mods.
+All three generators share the last steps: MihawkGen's and LSFG 4's motion is joined with what FSR's search finds, and signs that stand still are kept apart from what moves behind them.
 
-## Other PS5 games
+The web page greys out what has no effect in the game that runs. It also says why a game is left alone: its display is set up in a way RKFG does not know, it leaves no memory, or it closed twice soon after a start. That last note is kept until RKFG starts again. Switch off other frame generation mods and 60 FPS patches. Some games have to be restarted once before frames are added (**Restart the game once**): RKFG first looks at how such a game divides the memory, and makes room from the next start on. It keeps that for each game, in `/data/rkfg/fg/engine.memory-<title>`.
 
-With **FSR 3.1** or **LSFG 4** (below) RKFG also adds frames in PS5 games it knows nothing of. FSR 3.1 needs no file; here it works from the finished pictures, without the game's motion and depth. PS4 games do not work.
+### Resolution
 
-1. Choose **Frame Gen → FSR 3.1** or **LSFG 4** and wait for **Ready**.
-2. Start the game. After about ten seconds of drawing frame generation comes on.
-
-A game that runs at 60 FPS by itself needs **Force 120 Hz**, set before it starts, and a screen that takes 120 Hz: 60 then becomes 120. The system refuses 120 Hz to games that do not say they support it; with this switch on, RKFG makes it accept them (firmware 11.00 to 12.70, until the console restarts). **Adaptive** follows a **Target FPS** from 30 to 120 instead of always doubling: each frame of the game gets as many added ones as it takes, up to three with FSR 3.1, each for the exact moment it is shown. The target cannot go below what the game does by itself. Above 60 it needs a 120 Hz output, and more than one added frame needs memory that is only free when the game starts, so choose Adaptive before that. GTA VI goes to the nearest of 60, 90 and 120. The web page greys out what has no effect in the game that runs. The web page says why a game is left alone: its display is set up in a way RKFG does not know, it leaves no memory, or it closed twice soon after a start. That last note is kept until RKFG starts again. Use it offline only, and save first.
+There is no switch for this that all games share. RKFG tells the game that the screen has the chosen size: 540p, 720p, 900p or 1080p. Many games then render less. Some ignore it, some only know 1080p and 4K, and a few may draw wrongly or close: choose Original again for those. A game that then draws small, with black around it, is recognised by that after a few seconds, whichever game it is, and its picture is made large with FSR 1; a map or text that the game draws at the size for 4K is then large, too. LSFG 4 needs pictures of 1080p or more.
 
 ### LSFG 4
 
@@ -85,14 +83,14 @@ python3 tools/lsfg/make.py "/mnt/c/Program Files (x86)/Steam/steamapps/common/Lo
 
 Copy the `lsfg4.bin` it makes to `/data/rkfg/lsfg/` on the PS5. The **LSFG 4** button then appears under **Frame Gen**. A file made with 0.5.4 or before has to be made again. Add `lsfg4.bin light` to the command for a lighter one. Do not share `Lossless.dll` or `lsfg4.bin`.
 
-It only sees the finished picture, not the game's motion, so the HUD and the edges of moving things come out less clean than with the other two, and it asks more of the GPU.
+The motion comes from your file; what follows, which draws the added frame, is RKFG's own.
 
 ## Safety
 
 - The overlay disappears when the game closes, and about five seconds after it stops drawing.
 - If ShellUI restarts twice within ten minutes, RKFG stops loading the overlay.
 - Frame generation pauses on the home screen, at 88 °C and when the console goes to rest. It continues by itself, after heat at 80 °C.
-- If GTA VI closes twice within a minute of generation starting, it turns itself off.
+- If a game closes twice within a minute of generation starting, it is left alone.
 - The engine only writes to places in the game that hold exactly what it expects.
 - Create the file `/data/rkfg/disable` to keep RKFG out of ShellUI and games. Delete it to allow RKFG again.
 
@@ -100,7 +98,7 @@ If something goes wrong, attach `/data/rkfg/rkfg-ovl.log` and `/data/rkfg/rkfg-r
 
 ## Tested on
 
-The overlay and GTA VI frame generation have been used on a base PS5 with firmware 12.02, the latter in SDR; a 120 target gave about 99 FPS there. Other consoles, firmware versions and HDR are untested.
+The overlay and frame generation have been used on a base PS5 with firmware 12.02 in SDR: GTA VI, Sons of Sparta and Dying Light: The Beast, the last from 60 to 120 FPS. Other consoles, firmware versions and HDR are untested.
 
 ## Build
 
@@ -109,16 +107,20 @@ You need Linux, LLVM 19, Python 3 and the [PS5 Payload SDK](https://github.com/p
 ```bash
 export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
 LLVM_CONFIG=llvm-config-19 bash gpu/build-ps5.sh   # RKFG Test
-bash build.sh bundle                               # out/RKFG-0.7.1.elf
+bash build.sh                                      # out/RKFG-0.8.9.elf
 ```
 
-`build.sh` also builds the engine in `engine/`. `bash build.sh control` builds the controller without the app. Tests are described in [docs/TESTING.md](docs/TESTING.md).
+`build.sh` also builds the engine in `engine/`. Tests are described in [docs/TESTING.md](docs/TESTING.md).
 
 ## Credits
 
 - [PS5_MihawkGen](https://github.com/mihawk-99/PS5_MihawkGen) by Mihawk: frame generation, its network and the PS5 Vulkan base
-- [PrefBar](https://github.com/X1NONs/PrefBar) by X1NONs and contributors: overlay renderer, injector and sensor readings
+- [PrefBar](https://github.com/X1NONs/PrefBar) by X1NONs, with work by porhe911, khalifa007 and erickdavestech: the overlay's renderer, injector and sensor readings (`overlay/`)
 - [LPZ-Framegen](https://github.com/Lilpez/LPZ-Framegen) by Lilpez and contributors: the method and data behind the engine in `engine/`
+- [PS5-FGNG](https://github.com/Swordpdf/ps5-fgng) by Sword: FSR 3.1 shaders, the way LSFG 4 is converted
+- [Prism5](https://github.com/HSgod/Prism5) by HSgod and contributors: the way into games in general
+- [ps5-force-120hz](https://github.com/dsancalm/ps5-force-120hz) and [PS Patch System](https://github.com/illusionyy/ps-patch-system): 120 Hz for every game
+- [VI-Patch](https://github.com/ZiZc3/VI-Patch) by ZiZc3, FPS Unlocker, ViceTuner, amalgam and danidomi: the GTA VI settings of versions before 0.8.9
 - AMD FidelityFX SDK, Sascha Willems' Vulkan examples and the PS5 Payload SDK by John Törnblom
 
 The full list is in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

@@ -1,14 +1,13 @@
-// RKFG 0.7.1 • GPL-3.0-or-later. Nincs tesztjelenet, nincs saját VideoOut.
+// RKFG 0.8.9 • GPL-3.0-or-later. Nincs tesztjelenet, nincs saját VideoOut.
 #include "rkfg_web.hpp"
 #include "game.hpp"
 #include "store.hpp"
 #include "bundle.hpp"
 #include "identity.hpp"
 #include "display.hpp"
-#include "overlay/overlay.hpp"
+#include "overlay/include/overlay.hpp"
 #include "registration.hpp"
 #include <time.h>
-#include <sys/resource.h>
 #include <cstdio>
 #include <poll.h>
 #include <csignal>
@@ -38,39 +37,29 @@ struct Source{
         }
     }
     void disconnect(Control& c){
-        c.appTitle.clear();c.detection=0;c.menu=false;c.gameKind=0;*this=Source{};c.online=false;c.failed=c.amdError=c.lowActive=false;c.bytes=0;
+        c.appTitle.clear();c.menu=false;*this=Source{};c.online=false;c.failed=c.amdError=c.lowActive=false;c.bytes=0;
         c.cpu=c.cpuMs=c.ram=c.peak=c.waitMs=c.lowFps=c.gpu=c.gpuMs=c.ms=c.paceMs=-1;
         c.outFps=c.realFps=c.genFps=c.cpuSource=c.applied=c.samples=0;c.previous=-1;
         if(c.bench==1)c.bench=0;
         c.resetMeter();
     }
     void receive(int fd,Control& c,double now,unsigned httpPort){
-        IdentifiedFrame message{};auto& f=message.frame;sockaddr_in addr{};socklen_t n=sizeof addr;
-        auto received=recvfrom(fd,&message,sizeof message,MSG_DONTWAIT,(sockaddr*)&addr,&n);
-        auto& s=f.stats;
-        bool identified=received==sizeof message&&s.magic==gameTag;
-        if(identified&&(message.title[9]!=0||!validTitle(std::string(message.title,9))||message.overlay>2))return;
-        bool game=(identified||received==sizeof f)&&s.magic==gameTag;
-        if(game){
-            if(!f.profile.valid()||f.kind<1||f.kind>2||f.hasImage>1)return;
-        }else if((received!=sizeof s&&received!=sizeof(SamplePacket))||s.magic!=version)return;
-        if(addr.sin_addr.s_addr!=htonl(INADDR_LOOPBACK)||
+        GameFrame f{};const auto& s=f.stats;sockaddr_in addr{};socklen_t n=sizeof addr;
+        if(recvfrom(fd,&f,sizeof f,MSG_DONTWAIT,(sockaddr*)&addr,&n)!=sizeof f||s.magic!=gameTag||!f.profile.valid())return;
+        const std::string title(f.title,strnlen(f.title,sizeof f.title));
+        if((!title.empty()&&!validTitle(title))||addr.sin_addr.s_addr!=htonl(INADDR_LOOPBACK)||
             !std::isfinite(s.time)||s.time<0||s.time>1e11||s.scale<0||s.scale>3||
-            (s.work!=0&&s.work!=540&&s.work!=720&&s.work!=900&&s.work!=1080&&s.work!=1440)||
+            (s.work!=0&&s.work!=540&&s.work!=720&&s.work!=900&&s.work!=1080)||
             (port&&(port!=addr.sin_port||int32_t(s.seq-seq)<=0||s.time<=last)))return;
         bool first=!port;if(first){port=addr.sin_port;start=s.time;c.online=true;}
-        c.appTitle=identified?std::string(message.title,9):"";
-        c.detection=identified?2:0;
-        bool menu=game&&s.reserved==32;
+        c.appTitle=title;
+        const bool menu=s.menu!=0;
         if(menu!=c.menu){
             c.menu=menu;start=s.time;count=real=gen=ngpu=0;gpu=0;first=true;
             c.realFps=c.genFps=c.outFps=c.samples=0;c.previous=-1;c.lowFps=-1;c.resetMeter();
             c.gpu=c.gpuMs=-1;busy=freeCount=0;
         }
-        if(game){
-            c.gameKind=f.kind;
-            if(!first&&f.change>ack){f.profile.withSwitch(c).apply(c);ack=f.change;}
-        }
+        if(!first&&f.change>ack){f.profile.withSwitch(c).apply(c);ack=f.change;}
         seen=now;seq=s.seq;last=s.time;c.applied=s.scale;
         c.lowActive=s.low!=0;c.failed=s.error!=0;c.amdError=s.error==2;
         c.cpu=metric(s.cpu);c.cpuSource=c.cpu>=0?1:0;c.cpuMs=metric(s.cpuMs);
@@ -85,16 +74,9 @@ struct Source{
         if(dt>=1.){
             c.outFps=int(count/dt+.5);c.genFps=int(gen/dt+.5);c.realFps=int(real/dt+.5);
             c.gpuMs=ngpu?gpu/ngpu:-1;c.gpu=ngpu?std::min(100.,gpu/(dt*10.)):-1;
-            c.refreshLow();if(!game)c.tuneProcessing(s.time);adapt(c,s.time);count=gen=real=ngpu=0;gpu=0;start=s.time;
+            c.refreshLow();adapt(c,s.time);count=gen=real=ngpu=0;gpu=0;start=s.time;
         }
-        if(game){
-            Reply r{};r.seq=seq;r.profile=Profile::get(c);r.profile.overlay&=1;r.ack=ack;r.watch=(c.bench==1?0x20000u:0)|(httpPort<<1);
-            sendto(fd,&r,sizeof r,MSG_DONTWAIT,(sockaddr*)&addr,n);
-            return;
-        }
-        Settings r{};r.seq=seq;r.engine=c.mode==Mode::off||c.lsfg?0:c.fsr?2:1;
-        r.base=c.base;r.target=c.rate();r.quality=c.desired();r.scale=c.upscale;
-        r.sharp=c.sharp;r.guard=c.guard;r.dynamic=c.dynamic;r.low=c.low;r.mini=c.mini;r.cut=c.cut;
+        Reply r{};r.seq=seq;r.profile=Profile::get(c);r.profile.overlay&=1;r.ack=ack;r.watch=(c.bench==1?0x20000u:0)|(httpPort<<1);
         sendto(fd,&r,sizeof r,MSG_DONTWAIT,(sockaddr*)&addr,n);
     }
 };
@@ -148,7 +130,7 @@ int main(){
     // A telefonos felület önállóan is működik, a helyi adatport később is felállhat.
     int fd=-1,attempts=0;
     double nextBridge=0;
-    bool announced=false;double lastMeasure=-1,lastCpu=-1;
+    bool announced=false;
     for(;;){
         if(!web.active()){
             if(!web.start(local)){
@@ -166,35 +148,23 @@ int main(){
             attempts=0;
             if(!announced){
                 char msg[128];snprintf(msg,sizeof msg,"RKFG started - Web %d",web.port());notify(msg);
-                errno=0;bundle.start(c);
-                if(c.appState<0){c.installErr=errno;c.installStep=1;}
+                bundle.start(c);
                 announced=true;
             }
 #ifndef VK_EXAMPLE_PS5
-            printf("RKFG 0.7.1 HTTP %d\n",web.port());fflush(stdout);
+            printf("RKFG 0.8.9 HTTP %d\n",web.port());fflush(stdout);
 #endif
         }
         if(quitSignal)c.stop=true;
         double now=seconds();
-        if(now-lastMeasure>=1){
-            struct rusage usage{};c.serviceCpu=-1;
-            if(getrusage(RUSAGE_SELF,&usage)==0){
-                double cpu=usage.ru_utime.tv_sec+usage.ru_stime.tv_sec+(usage.ru_utime.tv_usec+usage.ru_stime.tv_usec)*1e-6;
-                if(lastCpu>=0&&cpu>lastCpu)c.serviceCpu=100*(cpu-lastCpu)/(now-lastMeasure);
-                lastCpu=cpu;
-            }else lastCpu=-1;
-            lastMeasure=now;
-        }
         if(fd<0&&now>=nextBridge){
-            fd=openBridge();c.bridge=fd>=0;nextBridge=now+2;
+            fd=openBridge();nextBridge=now+2;
         }
         if(source.port&&now-source.seen>2)source.disconnect(c);
         // A menü és az aktuális jelenet nem hálózati állapot.
         if(c.appState==2){
-            errno=0;
             bundle.tick(c);
-            if(c.appState<0)c.installErr=errno;
-            if(c.appState==1)c.registration=listApp(c.installErr);
+            if(c.appState==1)listApp();
         }
         hints.poll(c,now);started.tick(c,now);display.tick(c,now);framegen.correct(c);
         overlay::tick(c,now);
@@ -210,7 +180,7 @@ int main(){
         int ready=poll(&p,1,wait);
         if(ready>0&&(p.revents&POLLIN))source.receive(fd,c,seconds(),web.port());
         else if((ready<0&&errno!=EINTR)||(p.revents&(POLLERR|POLLNVAL|POLLHUP))){
-            close(fd);fd=-1;c.bridge=false;nextBridge=seconds()+2;
+            close(fd);fd=-1;nextBridge=seconds()+2;
             if(source.port)source.disconnect(c);
         }
     }

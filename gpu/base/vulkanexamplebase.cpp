@@ -816,8 +816,8 @@ void VulkanExampleBase::updateOverlay()
     ImGui::SetNextWindowPos(ImVec2(10 * ui.scale, 10 * ui.scale));
 	ImGui::SetNextWindowSize(ImVec2(0, 0), ImGuiSetCond_FirstUseEver);
 	char heading[80];
-    if(rkPort)snprintf(heading,sizeof heading,"RKFG  0.7.1   |   Web %d###rkfg",rkPort);
-    else snprintf(heading,sizeof heading,"RKFG  0.7.1   |   Web ...###rkfg");
+    if(rkPort)snprintf(heading,sizeof heading,"RKFG  0.8.9   |   Web %d###rkfg",rkPort);
+    else snprintf(heading,sizeof heading,"RKFG  0.8.9   |   Web ...###rkfg");
     ImGui::Begin(heading, nullptr,  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
 	#if defined(VK_USE_PLATFORM_ANDROID_KHR)
 	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 5.0f * ui.scale));

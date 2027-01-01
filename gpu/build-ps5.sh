@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RKFG 0.7.1 – PS5 célfordítás. Csak helyi build, nincs kapcsolat a konzollal.
+# RKFG 0.8.9 – PS5 célfordítás. Csak helyi build, nincs kapcsolat a konzollal.
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
@@ -34,11 +34,12 @@ if [[ "$mode" != --objects ]]; then
     test -f "$(clang --print-resource-dir)/lib/linux/libclang_rt.builtins-x86_64.a" || { echo 'Hiányzik a clang-rt fejlesztői csomag.'; exit 2; }
 fi
 if [[ "$mode" == --check ]]; then echo "Alapeszközök OK. A Mesa függőségeit a Meson ellenőrzi."; exit 0; fi
-echo 'RKFG 0.7.1 | PS5 | Frame Gen'
+echo 'RKFG 0.8.9 | PS5 | Frame Gen'
 # A másolat a WSL saját fájlrendszerére kerül, a Windows útvonalban ékezet és szóköz is lehet.
 app="$base/RKFG021GPU"
 mkdir -p "$app"
 (cd "$here" && tar --exclude='./build' --exclude='./dist' --exclude='./.deps' --exclude='./.git' -cf - .) | tar -xf - -C "$app"
+cp "$here"/../src/{profile,game,rkfg_web}.hpp "$here"/../src/{rkfg_web.cpp,panel.inc} "$app/ps5/src/" # the same settings, link and page as the controller's
 cd "$app"
 export PS5_CLANG=$(command -v clang)
 export PS5_VULKAN_DIR="$base/PS5_Vulkan"

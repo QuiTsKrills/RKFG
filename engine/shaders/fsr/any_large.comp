@@ -1,0 +1,37 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later. RKFG: some games draw a small picture into a corner of their large one when they are told of
+// a small screen, and leave it at that. This makes it fill the whole picture, with the edge adaptive upsampling of AMD FSR 1 (MIT, see
+// gpu/amd/include) and a little sharpness on top.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#include "fsr3_block.glsl"
+layout(set = 0, binding = 1) uniform sampler2D picture;
+layout(set = 0, binding = 2, rgba8) uniform writeonly image2D outImg;
+#define FFX_GPU
+#define FFX_GLSL
+#define FFX_FSR_EASU_FLOAT 1
+#include "../../../gpu/amd/include/FidelityFX/gpu/ffx_core.h"
+FfxFloat32x4 FsrEasuRF(FfxFloat32x2 p) { return textureGather(picture, p, 0); }
+FfxFloat32x4 FsrEasuGF(FfxFloat32x2 p) { return textureGather(picture, p, 1); }
+FfxFloat32x4 FsrEasuBF(FfxFloat32x2 p) { return textureGather(picture, p, 2); }
+#include "../../../gpu/amd/include/FidelityFX/gpu/fsr1/ffx_fsr1.h"
+void main()
+{
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.w) || o.y >= int(pc.h))
+        return;
+    const vec2 from = vec2(pc.level, pc.num_levels), part = vec2(pc.rw, pc.rh), whole = vec2(textureSize(picture, 0));
+    FfxUInt32x4 con0, con1, con2, con3;
+    ffxFsrPopulateEasuConstantsOffset(con0, con1, con2, con3, part.x, part.y, whole.x, whole.y, float(pc.w), float(pc.h), from.x, from.y);
+    // what is beside the part is black and must not come in: at its rim the last full step inside counts
+    const vec2 scale = part / vec2(pc.w, pc.h), at = (vec2(o) + 0.5) * scale;
+    const ivec2 inside = ivec2(clamp(at, vec2(2.0), part - 2.0) / scale);
+    vec3 color;
+    ffxFsrEasuFloat(color, FfxUInt32x2(inside), con0, con1, con2, con3);
+    const vec2 p = clamp(at, vec2(1.5), part - 1.5) + from, one = 1.0 / whole;
+    if (any(notEqual(inside, o))) color = textureLod(picture, (clamp(at, vec2(0.5), part - 0.5) + from) * one, 0.0).rgb;
+    const vec3 a = textureLod(picture, (p + vec2(-1.0, 0.0)) * one, 0.0).rgb, b = textureLod(picture, (p + vec2(1.0, 0.0)) * one, 0.0).rgb,
+        c = textureLod(picture, (p + vec2(0.0, -1.0)) * one, 0.0).rgb, d = textureLod(picture, (p + vec2(0.0, 1.0)) * one, 0.0).rgb;
+    color = clamp(color + 0.35 * (color - 0.25 * (a + b + c + d)), min(color, min(min(a, b), min(c, d))), max(color, max(max(a, b), max(c, d))));
+    imageStore(outImg, o, vec4(color, 1.0));
+}

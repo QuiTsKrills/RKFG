@@ -37,8 +37,7 @@ class FrameGen{
     static constexpr double hotAt=88,coolAt=80;
     static inline std::atomic<int> sending{0}; // 1 on its way, 2 sent, -1 no loader
     double next=0,sent=-100,live=-1;
-    int early=0,size=0; // size: percent the running game started with
-    bool quick=false; // and whether it may run at 40 FPS, for 120
+    int early=0,had=-1; // size: percent the running game started with
     double shown=0; // different frames a second, by the engine
     bool hot=false,tripped=false,wasOn=false;
     std::string wrote;
@@ -73,18 +72,11 @@ class FrameGen{
         sending=ok?2:-1;return nullptr;
     }
     static bool wanted(const Control& c){return c.mode!=Mode::off;}
-    // The game's render size. The network's buffers end at 60%, and below 50% the game's own upscaler has too little left.
-    static int percent(const Control& c){return !c.quality?55:c.quality>1080?60:50;}
-    // Subtitles always, never around the car. Guard adds screen edges, moving text and the check of the whole picture;
-    // anti-ghosting that check alone.
-    static int fixes(const Control& c){
-        const bool guard=c.guard>=50;
-        return 17|(guard?6:0)|(guard||c.cut?0:32);
-    }
-    static int target(const Control& c){return c.mode==Mode::adaptive?c.target:60;}
-    // on, render size in percent, picture fixes, frames in the queue, FPS wanted, generator, 1 = 120 Hz output + 2 = adaptive, engine
+    // The screen a game is told of, in percent of 4K; 0 leaves it to the game.
+    static int percent(const Control& c){return !c.quality?0:c.quality==540?25:c.quality==720?33:c.quality==900?42:50;}
+    // on, size of the screen in percent, frames in the queue, most pictures for a frame, goal of Adaptive, generator, 120 Hz output for every game, guard, motion blur, engine
     void tell(const Control& c,bool on){
-        const std::string s=std::to_string(int(on))+" "+std::to_string(percent(c))+" "+std::to_string(fixes(c))+" "+(c.low?"2 ":"3 ")+std::to_string(target(c))+" "+std::to_string(c.generator())+" "+std::to_string(c.force120|(c.mode==Mode::adaptive)<<1)+" "+engineId+"\n";
+        const std::string s=std::to_string(int(on))+" "+std::to_string(percent(c))+" "+(c.low?"2 ":"3 ")+std::to_string(c.times())+" "+std::to_string(c.mode==Mode::adaptive?c.target:0)+" "+std::to_string(c.generator())+" "+std::to_string(c.force120)+" "+std::to_string(c.guard)+" "+std::to_string(c.blur)+" "+engineId+"\n";
         if(s==wrote)return;
         FILE* f=fopen(FGDIR "/switch.new","wb");if(!f)return;
         bool ok=fwrite(s.data(),1,s.size(),f)==s.size();ok=fclose(f)==0&&ok;
@@ -132,8 +124,7 @@ public:
             early=now-live<60&&p!=failed?early+1:0;live=-1;
             if(early>=2){tripped=true;log("turned off: the game closed twice within a minute");}
         }
-        if(p==starting||(p>=loading&&p<=paused&&!size)){size=percent(c);quick=target(c)>=105;}else if(p<starting||(p>paused&&p!=fast))size=0;
-        c.fgFloor=alive&&(p>=loading&&p<=paused||p==fast)&&lowest==60?60:30;
+        if(p==starting||(p>=loading&&p<=paused&&had<0))had=percent(c);else if(p<starting||(p>paused&&p!=fast))had=-1;
         const bool go=on&&!disabled&&!tripped;
         tell(c,go&&!(hot&&p>=loading)); // heat only pauses what runs; it never keeps the next start out
         if(go&&!alive&&sending!=1&&(p==closed||now-sent>20)&&now-sent>2){
@@ -155,9 +146,9 @@ public:
             case starting:text="Loading";break;
             case loading:if(why.empty())text="Loading";else bad(why.c_str());break;
             case running:c.fgState=2;c.fgReal=int(real/10.+.5);c.fgGen=int(added/10.+.5);
-                text=!c.appTitle.empty()&&c.appTitle!="PPSA38500"?why.empty()?"On":why.c_str():size!=percent(c)?"On, restart the game for the new resolution":target(c)>=105&&!quick?"On, restart the game for 120":"On";break;
+                text=!why.empty()?why.c_str():had!=percent(c)?"On, restart the game for the new resolution":"On";break;
             case home:text="Paused";break;
-            case fast:text=c.force120||target(c)>60?"The screen stays at 60 Hz":"60 FPS game: turn on Force 120 Hz";break;
+            case fast:text=!why.empty()?why.c_str():c.force120?"The screen stays at 60 Hz":"60 FPS game: turn on Force 120 Hz";break;
             case paused:text=hot?"Paused: too hot":user?"On":"Off in game";break;
             case late:text="Restart the game";break;
             case failed:bad(why.empty()?"Restart the game":why.c_str());break;
